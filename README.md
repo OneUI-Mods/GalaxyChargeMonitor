@@ -1,6 +1,6 @@
 # Galaxy Charge Monitor
 
-Android 16（API 36）以降に対応します。取得できる詳細情報はGalaxyの機種とファームウェアによって異なります。
+Android 15（API 35）以降に対応します。取得できる詳細情報はGalaxyの機種とファームウェアによって異なります。
 
 [日本語](README.md) · [English](README.en.md)
 

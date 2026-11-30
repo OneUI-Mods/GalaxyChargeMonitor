@@ -19,6 +19,7 @@ def run(*args):
 def validate(apk):
     badging = run(TOOLS / "aapt2", "dump", "badging", apk)
     assert "name='dev.ryuya.galaxycharge'" in badging and "targetSdkVersion:'37'" in badging
+    assert "minSdkVersion:'35'" in badging
     assert "application-debuggable" not in badging and "android.permission.INTERNET" not in badging
     manifest = run(TOOLS / "aapt2", "dump", "xmltree", "--file", "AndroidManifest.xml", apk)
     assert not any(s in manifest.lower() for s in ("testactivity", "probeactivity", "fixtureactivity", "instrumentation", "xposed"))
