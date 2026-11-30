@@ -225,7 +225,7 @@ class MainActivity : AppCompatActivity() {
             val result = runCatching {
                 if (!useRoot) basic()
                 else {
-                    val s = source.snapshot()
+                    val s = source.snapshot().withPowerSource(batteryBroadcast())
                     if (readCatalog)
                         runCatching { source.catalog().also { require(it.isNotEmpty()) } }
                             .onSuccess { properties = it }
@@ -268,27 +268,56 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun batteryBroadcast(): Intent? =
+        registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+
+    private fun Snapshot.withPowerSource(battery: Intent?): Snapshot {
+        val plugged = battery?.getIntExtra(BatteryManager.EXTRA_PLUGGED, -1)
+        return if (plugged == null || plugged < 0) this
+        else copy(fields = fields + ("android_plugged" to plugged.toString()))
+    }
+
     private fun basic(): Snapshot {
-        val bm = getSystemService(BatteryManager::class.java)
-        val intent = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-        val map = linkedMapOf<String, String>()
-        intent?.let {
-            map["capacity"] = it.getIntExtra(BatteryManager.EXTRA_LEVEL, -1).toString()
-            map["temp"] = it.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Int.MIN_VALUE).toString()
-            val voltage = it.getIntExtra(BatteryManager.EXTRA_VOLTAGE, -1)
-            if (voltage >= 0) map["voltage_now"] = (voltage * 1000L).toString()
-            map["status"] =
-                when (it.getIntExtra(BatteryManager.EXTRA_STATUS, 0)) {
-                    BatteryManager.BATTERY_STATUS_CHARGING -> "Charging"
-                    BatteryManager.BATTERY_STATUS_FULL -> "Full"
-                    BatteryManager.BATTERY_STATUS_DISCHARGING -> "Discharging"
-                    BatteryManager.BATTERY_STATUS_NOT_CHARGING -> "Not charging"
-                    else -> "Unknown"
+        val intent = batteryBroadcast()
+        val batteryPresent = intent?.getBooleanExtra(BatteryManager.EXTRA_PRESENT, true) != false
+        val values = buildMap {
+            if (batteryPresent) {
+                if (intent != null) {
+                    batteryLevelPercent(
+                        intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1),
+                        intent.getIntExtra(BatteryManager.EXTRA_SCALE, 0),
+                    )?.let { put("capacity", it.toString()) }
+                    intent.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Int.MIN_VALUE)
+                        .takeIf { it != Int.MIN_VALUE }?.let { put("temp", it.toString()) }
+                    intent.getIntExtra(BatteryManager.EXTRA_VOLTAGE, 0)
+                        .takeIf { it > 0 }?.let { put("voltage_now", (it * 1000L).toString()) }
+                    val status = when (intent.getIntExtra(BatteryManager.EXTRA_STATUS, 0)) {
+                        BatteryManager.BATTERY_STATUS_CHARGING -> "Charging"
+                        BatteryManager.BATTERY_STATUS_FULL -> "Full"
+                        BatteryManager.BATTERY_STATUS_DISCHARGING -> "Discharging"
+                        BatteryManager.BATTERY_STATUS_NOT_CHARGING -> "Not charging"
+                        else -> "Unknown"
+                    }
+                    put("status", status)
                 }
+                getSystemService(BatteryManager::class.java)
+                    ?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW)
+                    ?.takeIf { it != Int.MIN_VALUE }?.let { put("current_now", it.toString()) }
+            }
         }
-        val current = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW)
-        if (current != Int.MIN_VALUE) map["current_now"] = current.toString()
-        return Snapshot(System.currentTimeMillis(), map, false)
+        return Snapshot(System.currentTimeMillis(), values, false).withPowerSource(intent)
+    }
+
+    private fun powerSourceLabel(): String? {
+        val label = when (snapshot.text("android_plugged")?.toIntOrNull()) {
+            0 -> R.string.power_source_battery
+            BatteryManager.BATTERY_PLUGGED_AC -> R.string.power_source_ac
+            BatteryManager.BATTERY_PLUGGED_USB -> R.string.power_source_usb
+            BatteryManager.BATTERY_PLUGGED_WIRELESS -> R.string.power_source_wireless
+            BatteryManager.BATTERY_PLUGGED_DOCK -> R.string.power_source_dock
+            else -> return null
+        }
+        return getString(label)
     }
 
     private fun updateStatus() {
@@ -323,6 +352,7 @@ class MainActivity : AppCompatActivity() {
             addView(label(getString(R.string.battery_power), 14))
             addView(label(snapshot.batteryWatts()?.let { "%.2f W".format(it) } ?: "— W", 42, true))
             addView(label(getString(R.string.power_note), 12))
+            pair(this, R.string.power_source, powerSourceLabel())
         }
         metrics(
             listOf(
@@ -336,7 +366,7 @@ class MainActivity : AppCompatActivity() {
         )
         card {
             pair(this, R.string.charging_state, snapshot.text("status"))
-            pair(this, R.string.charging_method, snapshot.text("charging_type"))
+            if (snapshot.root) pair(this, R.string.charging_method, snapshot.text("charging_type"))
             pair(this, R.string.direct_state, snapshot.text("direct_charging_chg_status"))
             pair(
                 this,

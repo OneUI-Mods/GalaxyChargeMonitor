@@ -27,6 +27,12 @@
     <string name="wireless_temp">無線充電温度</string>
     <string name="unavailable">取得不可</string>
     <string name="last_sample">測定：%1$s</string>
+    <string name="power_source">電源の接続元</string>
+    <string name="power_source_battery">バッテリー駆動</string>
+    <string name="power_source_ac">AC充電器</string>
+    <string name="power_source_usb">USB</string>
+    <string name="power_source_wireless">ワイヤレス</string>
+    <string name="power_source_dock">ドック</string>
     <string name="charging_state">充電状態</string>
     <string name="charging_method">認識された充電方式</string>
     <string name="direct_state">直接充電の状態</string>

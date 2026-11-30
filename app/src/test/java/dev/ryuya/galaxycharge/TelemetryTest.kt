@@ -5,6 +5,17 @@ import org.junit.Test
 
 class TelemetryTest {
     @Test
+    fun batteryLevelUsesTheReportedScaleAndRejectsUnknownValues() {
+        assertEquals(25, batteryLevelPercent(2, 8))
+        assertEquals(33, batteryLevelPercent(1, 3))
+        assertEquals(0, batteryLevelPercent(0, 8))
+        assertEquals(100, batteryLevelPercent(Int.MAX_VALUE, Int.MAX_VALUE))
+        assertNull(batteryLevelPercent(5, 0))
+        assertNull(batteryLevelPercent(-1, 100))
+        assertNull(batteryLevelPercent(9, 8))
+    }
+
+    @Test
     fun separatesBatteryPowerFromControlLimitsAndKeepsDischargeSign() {
         val s = Snapshot(0, mapOf("voltage_now" to "4200000", "current_now" to "-1000000"), true)
         assertEquals(-4.2, s.batteryWatts()!!, 0.0001)

@@ -1,5 +1,8 @@
 package dev.ryuya.galaxycharge
 
+internal fun batteryLevelPercent(level: Int, scale: Int): Int? =
+    if (scale > 0 && level in 0..scale) ((level * 100L + scale / 2) / scale).toInt() else null
+
 internal data class Vote(val group: String, val name: String, val value: Long, val winner: Boolean)
 
 internal data class VoteResult(val group: String, val name: String, val value: Long)

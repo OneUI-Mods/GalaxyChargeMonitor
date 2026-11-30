@@ -27,6 +27,12 @@
     <string name="wireless_temp">Wireless temperature</string>
     <string name="unavailable">Unavailable</string>
     <string name="last_sample">Sample: %1$s</string>
+    <string name="power_source">Power source</string>
+    <string name="power_source_battery">On battery</string>
+    <string name="power_source_ac">AC charger</string>
+    <string name="power_source_usb">USB</string>
+    <string name="power_source_wireless">Wireless</string>
+    <string name="power_source_dock">Dock</string>
     <string name="charging_state">State</string>
     <string name="charging_method">Reported charging type</string>
     <string name="direct_state">Direct charging state</string>
