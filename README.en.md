@@ -1,6 +1,6 @@
 # Galaxy Charge Monitor
 
-Installation requires Android 17 (API 37) or later.
+Requires Android 16 (API 36) or later. Availability of detailed readings depends on the Galaxy model and firmware.
 
 [日本語](README.md) · English
 
