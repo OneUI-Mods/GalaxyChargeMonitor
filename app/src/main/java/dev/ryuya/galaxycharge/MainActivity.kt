@@ -2,6 +2,8 @@ package dev.ryuya.galaxycharge
 
 import android.content.Intent
 import android.content.IntentFilter
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
@@ -9,6 +11,7 @@ import android.os.Handler
 import android.os.Looper
 import android.text.Editable
 import android.text.TextWatcher
+import android.view.Gravity
 import android.view.View
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -62,6 +65,13 @@ class MainActivity : AppCompatActivity() {
     private val samples = ArrayDeque<Snapshot>()
     private var interval = 5
     private val poll = Runnable { collect() }
+    private val statusDot by lazy {
+        GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(color(com.google.android.material.R.attr.colorTertiary))
+            setBounds(0, 0, dp(8), dp(8))
+        }
+    }
     private val export =
         registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri
             ->
@@ -84,27 +94,61 @@ class MainActivity : AppCompatActivity() {
         rootWanted = getPreferences(0).getBoolean("root_connected", false)
         interval =
             getPreferences(0).getInt("interval", 5).takeIf { it in listOf(2, 5, 10, 30) } ?: 5
-        val layout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val layout =
+            LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setBackgroundColor(color(com.google.android.material.R.attr.colorSurface))
+            }
+        // Bottom inset is handled by the navigation bar itself (see below); padding it here
+        // as well produced a large empty band under the tabs.
         ViewCompat.setOnApplyWindowInsetsListener(layout) { view, insets ->
             val safe =
                 insets.getInsets(
                     WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
                 )
-            view.setPadding(safe.left, safe.top, safe.right, safe.bottom)
+            view.setPadding(safe.left, safe.top, safe.right, 0)
             insets
         }
+        val side = dp(maxOf(16, (resources.configuration.screenWidthDp - 640) / 2))
         val toolbar =
             MaterialToolbar(this).apply {
                 title = getString(R.string.app_name)
                 subtitle = getString(R.string.readonly)
+                setTitleTextAppearance(
+                    this@MainActivity,
+                    com.google.android.material.R.style.TextAppearance_Material3_TitleLarge,
+                )
+                setSubtitleTextAppearance(
+                    this@MainActivity,
+                    com.google.android.material.R.style.TextAppearance_Material3_LabelLarge,
+                )
+                setSubtitleTextColor(color(androidx.appcompat.R.attr.colorPrimary))
+                setContentInsetsRelative(side, side)
             }
         layout.addView(toolbar)
+        // Live status as a compact pill with a state dot.
         status =
             label(getString(R.string.basic_only), 12).apply {
-                setPadding(dp(20), dp(4), dp(20), dp(4))
+                setTextColor(color(com.google.android.material.R.attr.colorOnSurface))
+                background =
+                    GradientDrawable().apply {
+                        cornerRadius = dp(16).toFloat()
+                        setColor(color(com.google.android.material.R.attr.colorSurfaceContainerHigh))
+                    }
+                setPadding(dp(12), dp(6), dp(14), dp(6))
+                compoundDrawablePadding = dp(8)
+                gravity = Gravity.CENTER_VERTICAL
+                setCompoundDrawablesRelative(statusDot, null, null, null)
             }
-        layout.addView(status)
-        val actions = LinearLayout(this).apply { setPadding(dp(16), 0, dp(16), 0) }
+        layout.addView(
+            status,
+            LinearLayout.LayoutParams(-2, -2).apply {
+                marginStart = side
+                marginEnd = side
+                bottomMargin = dp(10)
+            },
+        )
+        val actions = LinearLayout(this)
         connect =
             MaterialButton(this).apply {
                 setText(R.string.connect)
@@ -136,7 +180,7 @@ class MainActivity : AppCompatActivity() {
                         updateStatus()
                     }
                 }
-        actions.setPadding(dp(16), 0, dp(16), dp(4))
+        actions.setPadding(side, 0, side, dp(4))
         connect.minHeight = dp(48)
         pause.minHeight = dp(48)
         actions.addView(connect, LinearLayout.LayoutParams(0, -2, 1f))
@@ -146,7 +190,7 @@ class MainActivity : AppCompatActivity() {
         body =
             LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                setPadding(dp(16), dp(12), dp(16), dp(24))
+                setPadding(side, dp(8), side, dp(24))
             }
         scroll.addView(body)
         layout.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
@@ -174,6 +218,14 @@ class MainActivity : AppCompatActivity() {
             page = it.itemId - 1
             render(false)
             true
+        }
+        ViewCompat.setOnApplyWindowInsetsListener(nav) { view, insets ->
+            val bottom =
+                insets.getInsets(
+                    WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+                ).bottom
+            view.setPadding(0, 0, 0, bottom)
+            insets
         }
         layout.addView(nav)
         setContentView(layout)
@@ -329,6 +381,17 @@ class MainActivity : AppCompatActivity() {
             (if (paused) getString(R.string.paused)
             else if (snapshot.root) getString(R.string.root_connected)
             else getString(R.string.basic_only)) + " · " + time
+        statusDot.setColor(
+            color(
+                when {
+                    lastError != null -> androidx.appcompat.R.attr.colorError
+                    paused -> com.google.android.material.R.attr.colorOutline
+                    snapshot.root -> androidx.appcompat.R.attr.colorPrimary
+                    else -> com.google.android.material.R.attr.colorTertiary
+                }
+            )
+        )
+        status.invalidate()
         connect.visibility = if (snapshot.root && lastError == null) View.GONE else View.VISIBLE
         connect.setText(if (lastError != null) R.string.retry else R.string.connect)
         pause.setText(if (paused) R.string.resume else R.string.pause)
@@ -348,13 +411,17 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun overview() {
-        if (lastError != null) note(lastError!!)
-        if (!snapshot.root) note(getString(R.string.root_hint))
+        if (lastError != null) callout(lastError!!, error = true)
+        if (!snapshot.root) callout(getString(R.string.root_hint))
         assessmentCard()
         card {
-            addView(label(getString(R.string.battery_power), 14))
-            addView(label(snapshot.batteryWatts()?.let { "%.2f W".format(it) } ?: "— W", 42, true))
+            addView(eyebrow(getString(R.string.battery_power)))
+            addView(
+                label(snapshot.batteryWatts()?.let { "%.2f W".format(it) } ?: "— W", 42, true)
+                    .apply { setPadding(0, dp(2), 0, dp(6)) }
+            )
             addView(label(getString(R.string.power_note), 12))
+            divider(this)
             pair(this, R.string.power_source, powerSourceLabel())
         }
         metrics(
@@ -369,18 +436,19 @@ class MainActivity : AppCompatActivity() {
         )
         card {
             pair(this, R.string.charging_state, snapshot.text("status"))
-            if (snapshot.root) pair(this, R.string.charging_method, snapshot.text("charging_type"))
-            pair(this, R.string.direct_state, snapshot.text("direct_charging_chg_status"))
+            if (snapshot.root) pair(this, R.string.charging_method, snapshot.text("charging_type"), true)
+            pair(this, R.string.direct_state, snapshot.text("direct_charging_chg_status"), true)
             pair(
                 this,
                 R.string.direct_step,
                 snapshot.text("direct_charging_step")?.let {
                     if (it == "-1") getString(R.string.step_unused) else it
                 },
+                true,
             )
         }
         card {
-            addView(label(getString(R.string.current_limits), 17, true))
+            addView(eyebrow(getString(R.string.current_limits)))
             val votes = snapshot.voteResults().filter { it.value >= 0 }
             pair(
                 this,
@@ -391,6 +459,7 @@ class MainActivity : AppCompatActivity() {
                 this,
                 R.string.battery_limit,
                 votes.firstOrNull { it.group == "FCC" }?.let { "${it.value} mA · ${it.name}" },
+                true,
             )
         }
     }
@@ -428,13 +497,13 @@ class MainActivity : AppCompatActivity() {
                 ChargeReason.STEP -> R.string.reason_step_body
                 ChargeReason.UNKNOWN -> R.string.reason_unknown_body
             }
-        card {
-            addView(label(getString(R.string.why_now), 14, true))
+        card(hero = true) {
+            addView(eyebrow(getString(R.string.why_now)))
             val step = assessment.step
             val heading =
                 if (reason == ChargeReason.LATE_STEP && step != null) getString(title, step.index)
                 else getString(title)
-            addView(label(heading, 22, true))
+            addView(label(heading, 22, true).apply { setPadding(0, dp(4), 0, dp(8)) })
             val badge =
                 when {
                     inferred -> R.string.reason_inferred
@@ -449,7 +518,7 @@ class MainActivity : AppCompatActivity() {
                         R.string.reason_undetermined
                     else -> R.string.reason_observed
                 }
-            addView(label(getString(badge), 12, true))
+            addView(pill(getString(badge)), LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = dp(8) })
             addView(label(getString(explanation), 14))
             if (step != null) {
                 val evidence =
@@ -695,7 +764,13 @@ class MainActivity : AppCompatActivity() {
             )
         )
         note(DateFormat.getDateTimeInstance().format(Date(catalog.captured)))
-        val box = TextInputLayout(this).apply { hint = getString(R.string.settings_search) }
+        val box =
+            TextInputLayout(this).apply {
+                hint = getString(R.string.settings_search)
+                boxBackgroundMode = TextInputLayout.BOX_BACKGROUND_OUTLINE
+                val r = dp(16).toFloat()
+                setBoxCornerRadii(r, r, r, r)
+            }
         val search = TextInputEditText(box.context).apply { isSingleLine = true }
         box.addView(search)
         body.addView(box, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
@@ -718,16 +793,20 @@ class MainActivity : AppCompatActivity() {
                     if (ja) d?.label ?: p.key else p.key.substringAfter(',').replace('_', ' ')
                 val c =
                     MaterialCardView(this).apply {
-                        radius = dp(18).toFloat()
-                        strokeWidth = dp(1)
+                        radius = dp(16).toFloat()
+                        strokeWidth = 0
+                        cardElevation = 0f
+                        setCardBackgroundColor(
+                            color(com.google.android.material.R.attr.colorSurfaceContainerHigh)
+                        )
                     }
                 val inner =
                     LinearLayout(this).apply {
                         orientation = LinearLayout.VERTICAL
-                        setPadding(dp(16), dp(14), dp(16), dp(14))
+                        setPadding(dp(16), dp(12), dp(16), dp(12))
                     }
                 inner.addView(label(title, 16, true))
-                inner.addView(label(p.key, 11))
+                inner.addView(label(p.key, 11).apply { typeface = Typeface.MONOSPACE })
                 inner.addView(
                     label(
                         if (p.presence) getString(R.string.present_flag) else p.display(),
@@ -747,7 +826,7 @@ class MainActivity : AppCompatActivity() {
                         .setPositiveButton(R.string.close, null)
                         .show()
                 }
-                list.addView(c, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
+                list.addView(c, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
             }
             if (items.isEmpty()) list.addView(label(getString(R.string.empty), 14))
         }
@@ -1022,31 +1101,97 @@ class MainActivity : AppCompatActivity() {
             .toString(2)
     }
 
+    private fun color(attr: Int) = MaterialColors.getColor(this, attr, "MainActivity")
+
+    /** Page heading: TitleLarge with generous top air; marked as an a11y heading. */
     private fun section(id: Int) {
-        body.addView(label(getString(id), 22, true).apply { setPadding(0, dp(12), 0, dp(8)) })
+        body.addView(
+            label(getString(id), 22, true).apply {
+                androidx.core.widget.TextViewCompat.setTextAppearance(
+                    this,
+                    com.google.android.material.R.style.TextAppearance_Material3_TitleLarge,
+                )
+                setTextColor(color(com.google.android.material.R.attr.colorOnSurface))
+                ViewCompat.setAccessibilityHeading(this, true)
+                setPadding(dp(4), dp(16), dp(4), dp(6))
+            }
+        )
     }
 
     private fun note(text: String) {
-        body.addView(label(text, 13).apply { setPadding(0, 0, 0, dp(12)) })
+        body.addView(
+            label(text, 13).apply {
+                setLineSpacing(dp(2).toFloat(), 1f)
+                setPadding(dp(4), 0, dp(4), dp(12))
+            }
+        )
     }
 
-    private fun card(block: LinearLayout.() -> Unit) {
+    /** Tinted strip with an accent edge for guidance/error messages on Overview. */
+    private fun callout(text: String, error: Boolean = false) {
+        val accent =
+            color(
+                if (error) androidx.appcompat.R.attr.colorError
+                else com.google.android.material.R.attr.colorTertiary
+            )
+        val c =
+            MaterialCardView(this).apply {
+                radius = dp(16).toFloat()
+                cardElevation = 0f
+                strokeWidth = dp(1)
+                strokeColor = accent
+                setCardBackgroundColor(color(com.google.android.material.R.attr.colorSurfaceContainerLow))
+            }
+        c.addView(
+            label(text, 14).apply {
+                setTextColor(color(com.google.android.material.R.attr.colorOnSurface))
+                setLineSpacing(dp(2).toFloat(), 1f)
+                setPadding(dp(16), dp(12), dp(16), dp(12))
+            }
+        )
+        body.addView(c, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
+    }
+
+    /** Small primary label used as the first line of a card. */
+    private fun eyebrow(text: String) =
+        label(text, 13, true).apply {
+            letterSpacing = 0.04f
+            ViewCompat.setAccessibilityHeading(this, true)
+        }
+
+    private fun pill(text: String) =
+        label(text, 12).apply {
+            androidx.core.widget.TextViewCompat.setTextAppearance(
+                this,
+                com.google.android.material.R.style.TextAppearance_Material3_LabelMedium,
+            )
+            setTextColor(color(com.google.android.material.R.attr.colorOnSecondaryContainer))
+            background =
+                GradientDrawable().apply {
+                    cornerRadius = dp(12).toFloat()
+                    setColor(color(com.google.android.material.R.attr.colorSecondaryContainer))
+                }
+            setPadding(dp(10), dp(4), dp(10), dp(4))
+        }
+
+    private fun divider(box: LinearLayout) {
+        box.addView(
+            com.google.android.material.divider.MaterialDivider(this),
+            LinearLayout.LayoutParams(-1, -2).apply {
+                topMargin = dp(8)
+                bottomMargin = dp(8)
+            },
+        )
+    }
+
+    private fun card(hero: Boolean = false, block: LinearLayout.() -> Unit) {
         val c =
             MaterialCardView(this).apply {
                 radius = dp(22).toFloat()
-                strokeWidth = dp(1)
-                setStrokeColor(
-                    MaterialColors.getColor(
-                        this,
-                        com.google.android.material.R.attr.colorOutlineVariant,
-                    )
-                )
-                setCardBackgroundColor(
-                    MaterialColors.getColor(
-                        this,
-                        com.google.android.material.R.attr.colorSurfaceContainer,
-                    )
-                )
+                cardElevation = 0f
+                strokeWidth = if (hero) dp(1) else 0
+                if (hero) strokeColor = color(androidx.appcompat.R.attr.colorPrimary)
+                setCardBackgroundColor(color(com.google.android.material.R.attr.colorSurfaceContainerHigh))
             }
         val box =
             LinearLayout(this).apply {
@@ -1071,43 +1216,77 @@ class MainActivity : AppCompatActivity() {
             group.forEachIndexed { index, (id, value) ->
                 val c =
                     MaterialCardView(this).apply {
-                        radius = dp(20).toFloat()
-                        strokeWidth = dp(1)
-                        setStrokeColor(
-                            MaterialColors.getColor(
-                                this,
-                                com.google.android.material.R.attr.colorOutlineVariant,
-                            )
-                        )
+                        radius = dp(18).toFloat()
+                        cardElevation = 0f
+                        strokeWidth = 0
                         setCardBackgroundColor(
-                            MaterialColors.getColor(
-                                this,
-                                com.google.android.material.R.attr.colorSurfaceContainer,
-                            )
+                            color(com.google.android.material.R.attr.colorSurfaceContainerHigh)
                         )
                     }
                 val box =
                     LinearLayout(this).apply {
                         orientation = LinearLayout.VERTICAL
-                        setPadding(dp(16), dp(14), dp(16), dp(14))
+                        setPadding(dp(16), dp(12), dp(16), dp(14))
                     }
-                box.addView(label(getString(id), 12))
-                box.addView(label(value, 23, true))
+                box.addView(
+                    label(getString(id), 12).apply {
+                        androidx.core.widget.TextViewCompat.setTextAppearance(
+                            this,
+                            com.google.android.material.R.style.TextAppearance_Material3_LabelMedium,
+                        )
+                        setTextColor(color(com.google.android.material.R.attr.colorOnSurfaceVariant))
+                    }
+                )
+                box.addView(
+                    label(value, 23, true).apply {
+                        androidx.core.widget.TextViewCompat.setTextAppearance(
+                            this,
+                            com.google.android.material.R.style.TextAppearance_Material3_TitleLarge,
+                        )
+                        setTextColor(color(com.google.android.material.R.attr.colorOnSurface))
+                        fontFeatureSettings = "tnum"
+                    }
+                )
                 c.addView(box)
                 row.addView(
                     c,
                     LinearLayout.LayoutParams(0, -1, 1f).apply {
-                        if (index > 0) marginStart = dp(10)
+                        if (index > 0) marginStart = dp(8)
                     },
                 )
             }
-            body.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
+            body.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
         }
+        body.addView(View(this), LinearLayout.LayoutParams(-1, dp(4)))
     }
 
-    private fun pair(box: LinearLayout, id: Int, value: String?) {
-        box.addView(label(getString(id), 12))
-        box.addView(label(value ?: getString(R.string.unavailable), 16, true))
+    /** Key/value row: label left, value right; stacks vertically for large text. */
+    private fun pair(box: LinearLayout, id: Int, value: String?, divided: Boolean = false) {
+        if (divided) divider(box)
+        val stacked = resources.configuration.fontScale > 1.3
+        val row =
+            LinearLayout(this).apply {
+                orientation = if (stacked) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                minimumHeight = dp(40)
+            }
+        val key =
+            label(getString(id), 14).apply {
+                setTextColor(color(com.google.android.material.R.attr.colorOnSurfaceVariant))
+            }
+        val v =
+            label(value ?: getString(R.string.unavailable), 14, true).apply {
+                fontFeatureSettings = "tnum"
+                if (!stacked) gravity = Gravity.END
+            }
+        if (stacked) {
+            row.addView(key, LinearLayout.LayoutParams(-1, -2))
+            row.addView(v, LinearLayout.LayoutParams(-1, -2))
+        } else {
+            row.addView(key, LinearLayout.LayoutParams(0, -2, 1f))
+            row.addView(v, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(12) })
+        }
+        box.addView(row, LinearLayout.LayoutParams(-1, -2))
     }
 
     private fun label(text: String, size: Int, bold: Boolean = false): MaterialTextView =
@@ -1116,6 +1295,7 @@ class MainActivity : AppCompatActivity() {
             // Map legacy sizes to Material 3 type roles (sp-based, scales with large text).
             val role =
                 when {
+                    size >= 40 -> com.google.android.material.R.style.TextAppearance_Material3_DisplayMedium
                     size >= 36 -> com.google.android.material.R.style.TextAppearance_Material3_DisplaySmall
                     size >= 22 -> com.google.android.material.R.style.TextAppearance_Material3_HeadlineSmall
                     size >= 17 -> com.google.android.material.R.style.TextAppearance_Material3_TitleMedium
@@ -1137,6 +1317,7 @@ class MainActivity : AppCompatActivity() {
                     },
                 )
             )
+            if (size >= 36) fontFeatureSettings = "tnum"
             setPadding(0, dp(3), 0, dp(3))
         }
 
