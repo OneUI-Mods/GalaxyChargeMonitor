@@ -9,8 +9,8 @@ android {
         applicationId 'dev.ryuya.galaxycharge'
         minSdk 35
         targetSdk 37
-        versionCode 9
-        versionName '0.1.8'
+        versionCode 10
+        versionName '0.1.9'
     }
     buildFeatures { buildConfig true }
     buildTypes { release { debuggable false; minifyEnabled false } }

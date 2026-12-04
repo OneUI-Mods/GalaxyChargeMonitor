@@ -136,6 +136,9 @@ class MainActivity : AppCompatActivity() {
                         updateStatus()
                     }
                 }
+        actions.setPadding(dp(16), 0, dp(16), dp(4))
+        connect.minHeight = dp(48)
+        pause.minHeight = dp(48)
         actions.addView(connect, LinearLayout.LayoutParams(0, -2, 1f))
         actions.addView(pause, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(8) })
         layout.addView(actions)
@@ -871,7 +874,12 @@ class MainActivity : AppCompatActivity() {
             addView(label(getString(R.string.poll_note), 13))
         }
         body.addView(
-            MaterialButton(this).apply {
+            MaterialButton(
+                this,
+                null,
+                com.google.android.material.R.attr.materialButtonOutlinedStyle,
+            ).apply {
+                minHeight = dp(48)
                 setText(R.string.licenses)
                 setOnClickListener { showLicenses() }
             }
@@ -1105,12 +1113,31 @@ class MainActivity : AppCompatActivity() {
     private fun label(text: String, size: Int, bold: Boolean = false): MaterialTextView =
         MaterialTextView(this).apply {
             this.text = text
-            textSize = size.toFloat()
+            // Map legacy sizes to Material 3 type roles (sp-based, scales with large text).
+            val role =
+                when {
+                    size >= 36 -> com.google.android.material.R.style.TextAppearance_Material3_DisplaySmall
+                    size >= 22 -> com.google.android.material.R.style.TextAppearance_Material3_HeadlineSmall
+                    size >= 17 -> com.google.android.material.R.style.TextAppearance_Material3_TitleMedium
+                    size >= 15 && bold -> com.google.android.material.R.style.TextAppearance_Material3_TitleMedium
+                    size >= 15 -> com.google.android.material.R.style.TextAppearance_Material3_BodyLarge
+                    size >= 14 && bold -> com.google.android.material.R.style.TextAppearance_Material3_TitleSmall
+                    size >= 14 -> com.google.android.material.R.style.TextAppearance_Material3_BodyMedium
+                    bold -> com.google.android.material.R.style.TextAppearance_Material3_LabelLarge
+                    else -> com.google.android.material.R.style.TextAppearance_Material3_BodySmall
+                }
+            androidx.core.widget.TextViewCompat.setTextAppearance(this, role)
             setTextColor(
-                MaterialColors.getColor(this, com.google.android.material.R.attr.colorOnSurface)
+                MaterialColors.getColor(
+                    this,
+                    when {
+                        size <= 13 && bold -> androidx.appcompat.R.attr.colorPrimary
+                        size <= 13 -> com.google.android.material.R.attr.colorOnSurfaceVariant
+                        else -> com.google.android.material.R.attr.colorOnSurface
+                    },
+                )
             )
             setPadding(0, dp(3), 0, dp(3))
-            if (bold) setTypeface(typeface, android.graphics.Typeface.BOLD)
         }
 
     private fun number(key: String, divisor: Double, unit: String): String =
