@@ -825,6 +825,11 @@ class MainActivity : AppCompatActivity() {
                         .setMessage(getString(R.string.raw_bytes) + "\n" + p.hex())
                         .setPositiveButton(R.string.close, null)
                         .show()
+                        .findViewById<android.widget.TextView>(android.R.id.message)
+                        ?.apply {
+                            setLineSpacing(4 * resources.displayMetrics.density, 1f)
+                            setTextIsSelectable(true)
+                        }
                 }
                 list.addView(c, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
             }
