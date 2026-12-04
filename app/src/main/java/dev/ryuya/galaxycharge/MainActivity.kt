@@ -771,7 +771,7 @@ class MainActivity : AppCompatActivity() {
                 val r = dp(16).toFloat()
                 setBoxCornerRadii(r, r, r, r)
             }
-        val search = TextInputEditText(box.context).apply { isSingleLine = true }
+        val search = TextInputEditText(box.context).apply { isSingleLine = true }.apply { isSingleLine = true }
         box.addView(search)
         body.addView(box, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
         val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -979,13 +979,17 @@ class MainActivity : AppCompatActivity() {
                 orientation = LinearLayout.VERTICAL
                 setPadding(dp(20), dp(8), dp(20), dp(8))
             }
-        val box = TextInputLayout(this).apply { hint = getString(R.string.license_search) }
+        val box = TextInputLayout(this).apply {
+            hint = getString(R.string.license_search)
+            endIconMode = TextInputLayout.END_ICON_CLEAR_TEXT
+        }
         val search = TextInputEditText(box.context)
         box.addView(search)
         container.addView(box)
         val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val scroller = ScrollView(this).apply { addView(list) }
-        container.addView(scroller, LinearLayout.LayoutParams(-1, dp(380)))
+        val safeHeight = resources.configuration.screenHeightDp.coerceAtLeast(0)
+        container.addView(scroller, LinearLayout.LayoutParams(-1, dp((safeHeight / 2).coerceIn(96, 380))))
         fun fill(q: String) {
             list.removeAllViews()
             for (i in 0 until entries.length()) {
@@ -1016,6 +1020,11 @@ class MainActivity : AppCompatActivity() {
                                     .setMessage(text)
                                     .setPositiveButton(R.string.close, null)
                                     .show()
+                                    .findViewById<TextView>(android.R.id.message)
+                                    ?.apply {
+                                        setTextIsSelectable(true)
+                                        setLineSpacing(dp(4).toFloat(), 1f)
+                                    }
                             }
                         }
                 )
