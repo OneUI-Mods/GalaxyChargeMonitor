@@ -412,8 +412,6 @@ class MainActivity : AppCompatActivity() {
 
     private fun overview() {
         if (lastError != null) callout(lastError!!, error = true)
-        if (!snapshot.root) callout(getString(R.string.root_hint))
-        assessmentCard()
         card {
             addView(eyebrow(getString(R.string.battery_power)))
             addView(
@@ -424,6 +422,7 @@ class MainActivity : AppCompatActivity() {
             divider(this)
             pair(this, R.string.power_source, powerSourceLabel())
         }
+        assessmentCard()
         metrics(
             listOf(
                 R.string.battery_level to number("capacity", 1.0, "%"),
