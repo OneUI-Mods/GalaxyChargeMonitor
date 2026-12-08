@@ -19,10 +19,10 @@ Read charging telemetry and the controls limiting charging speed on a Galaxy. Th
 ## Setup
 
 1. Install the signed release APK from [Releases](https://github.com/OneUI-Mods/GalaxyChargeMonitor/releases).
-2. Open the app, select **Connect with Root**, and approve it in your root manager. Xposed / Vector registration and a reboot are not required.
+2. Open the app, select **Connect with root**, and approve it in your root manager. Xposed / Vector registration and a reboot are not required.
 3. Detailed temperatures, controls, and setting tables become available. Android's basic telemetry is available without root.
 
-Detailed interpretation targets Galaxy S26 Ultra (SM-S948Q), Android 17 / One UI 9 BZI9. Coverage varies by device and firmware. Missing readings are not filled with values from another device.
+Coverage and detailed interpretation vary by device and firmware. Missing readings are not filled with values from another device.
 
 ## Interpreting values
 
@@ -36,6 +36,6 @@ Monitoring runs only while the app is visible and stops in the background. There
 
 The app has no network permission. JSON is exported only to a location you explicitly choose. The app does not write charging controls, system settings, services, or thermal protection.
 
-See the [developer guide (Japanese)](docs/DEVELOPMENT.md) for builds, validation, and signing. The app uses the [MIT License](LICENSE); dependency licenses are under **About**. This is not an official Samsung app.
+See the [developer guide (Japanese)](docs/DEVELOPMENT.md) for builds, validation, and signing. The app uses the [MIT License](LICENSE); dependency licenses are under **Info**. This is not an official Samsung app.
 
 [Build environment / ビルド環境](docs/build-environment.md)
