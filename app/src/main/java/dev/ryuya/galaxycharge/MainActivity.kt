@@ -19,6 +19,8 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -41,7 +43,15 @@ import java.util.concurrent.Executors
 import org.json.JSONArray
 import org.json.JSONObject
 
+// 配色切替による画面再作成でも測定履歴と一時停止状態を引き継ぐ。
+internal class MonitorSession : ViewModel() {
+    var snapshot = Snapshot(0, emptyMap(), false)
+    val samples = ArrayDeque<Snapshot>()
+    var paused = false
+}
+
 class MainActivity : AppCompatActivity() {
+    private val session by lazy { ViewModelProvider(this)[MonitorSession::class.java] }
     private val main = Handler(Looper.getMainLooper())
     private var worker: ExecutorService? = null
     private var reader: RootReader? = null
@@ -52,7 +62,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var connect: MaterialButton
     private lateinit var pause: MaterialButton
     private var visible = false
-    private var paused = false
+    private var paused: Boolean
+        get() = session.paused
+        set(value) { session.paused = value }
     private var rootWanted = false
     private var busy = false
     private var epoch = 0
@@ -61,8 +73,10 @@ class MainActivity : AppCompatActivity() {
     private var catalogAttempted = false
     private var catalogError: String? = null
     private var lastError: String? = null
-    private var snapshot = Snapshot(0, emptyMap(), false)
-    private val samples = ArrayDeque<Snapshot>()
+    private var snapshot: Snapshot
+        get() = session.snapshot
+        set(value) { session.snapshot = value }
+    private val samples get() = session.samples
     private var interval = 5
     private val poll = Runnable { collect() }
     private val statusDot by lazy {
@@ -87,7 +101,7 @@ class MainActivity : AppCompatActivity() {
         }
 
     override fun onCreate(state: Bundle?) {
-        DynamicColors.applyToActivityIfAvailable(this)
+        if (isMaterialYouEnabled(this)) DynamicColors.applyToActivityIfAvailable(this)
         super.onCreate(state)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         catalog = Catalog(this)
@@ -237,7 +251,16 @@ class MainActivity : AppCompatActivity() {
             isAppearanceLightStatusBars = !dark
             isAppearanceLightNavigationBars = !dark
         }
-        render(false)
+        if (paused || snapshot.time != 0L) updateStatus()
+        if (state == null || state.getInt("page") == 0) render(false)
+        else nav.selectedItemId = state.getInt("page") + 1
+        if (state != null) scroll.post { scroll.scrollTo(0, state.getInt("pageOffset")) }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putInt("page", page)
+        outState.putInt("pageOffset", scroll.scrollY)
+        super.onSaveInstanceState(outState)
     }
 
     override fun onStart() {
@@ -908,6 +931,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun info() {
         section(R.string.info)
+        addMaterialYouCard(body)
         card {
             addView(label(getString(R.string.device), 17, true))
             addView(
