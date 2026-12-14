@@ -1,41 +1,50 @@
 # Galaxy Charge Monitor
 
-Requires Android 15 (API 35) or later. Availability of detailed readings depends on the Galaxy model and firmware.
+[日本語](README.md) · [English](README.en.md)
 
-[日本語](README.md) · English
+Galaxy Charge Monitor is a read-only app that shows your Galaxy’s charging status and which controls are limiting charging speed. It cannot change charging settings or thermal protection.
 
-Read charging telemetry and the controls limiting charging speed on a Galaxy. The app does not change charging settings or thermal protection.
+## Requirements and setup
+
+Requires Android 15 (API 35) or later (`minSdk = 35`, `targetSdk = 37`).
+
+1. Install the signed release APK from [OneUI Mods Manager](https://github.com/OneUI-Mods/OneUIModsManager) or [Releases](https://github.com/OneUI-Mods/GalaxyChargeMonitor/releases).
+2. Open the app to see basic battery information from Android. No root access is needed for these readings.
+3. For detailed temperatures, controls, and settings tables, tap **Connect with root** and grant access in your root manager. No Xposed or Vector registration is required, and you can use the app without rebooting.
+
+Available readings and how much the app can interpret depend on the Galaxy model and firmware. The app never fills gaps with values from another device.
 
 ## What it shows
 
-- Reasons for charging speed: distinguishes reported thermal-control selection, matching staged-charging settings, and constant-voltage mode. Inferences are labeled.
-- Net battery-side power, voltage, current, charge level, and battery/LRP/charger-IC/USB temperatures.
-- Direct-charging state and stage, input-current and battery-current limits, active control votes, and selected results.
-- Device thermal settings and recovery temperatures, comparing LRP tables such as 45 W and 60 W separately for screen-on/off conditions.
-- A searchable list of charging settings read from the device, including original bytes.
-- Session history graphs and explicit JSON export.
-- Japanese/English UI, Material 3 light/dark themes, and searchable licenses.
+- **Charging speed.** The app distinguishes driver-reported thermal control selection, a battery current limit that matches a staged charging setting, and constant-voltage mode during direct charging. It labels inferred explanations.
+- **Battery and temperatures.** View net battery-side power, voltage, current, charge level, and temperatures for the battery, LRP, charger IC, USB, and other sensors.
+- **Charging controls.** Check the direct charging state and stage, input current limit (ICL), battery current limit (FCC), active control votes, and the driver’s selections.
+- **Thermal settings.** Check the device’s activation and recovery temperatures. Compare screen-on and screen-off settings in LRP tables such as 45 W and 60 W.
+- **Charging settings.** Search all settings read from the device by name, description, or value and inspect the original bytes.
+- **History.** Graphs show up to 360 samples of net battery-side power and temperature from the current session. To keep the history, tap **Export JSON**.
 
-## Setup
+## Appearance and licenses
 
-1. Install the signed release APK from [Releases](https://github.com/OneUI-Mods/GalaxyChargeMonitor/releases).
-2. Open the app, select **Connect with root**, and approve it in your root manager. Xposed / Vector registration and a reboot are not required.
-3. Detailed temperatures, controls, and setting tables become available. Android's basic telemetry is available without root.
+The app supports Japanese and English and offers Material 3 light and dark themes. On supported devices, use **Material You** on the **Info** tab to turn wallpaper-based dynamic colors on or off. Dynamic colors are on by default. The app uses its standard blue theme when they’re off or unavailable.
 
-Coverage and detailed interpretation vary by device and firmware. Missing readings are not filled with values from another device.
+Open **Open-source licenses** on the **Info** tab to view licenses for the app and its dependencies in the same full-screen interface. You can search the list and copy the text of an open license.
 
 ## Interpreting values
 
-Battery voltage × current is not USB input power or a physical wattmeter reading at the charger. Input-side ICL and battery-side FCC are different values. The 45 W / 60 W tables are for comparison; measured wattage is not used to decide which table is active. Exceeding a temperature condition is shown separately from an actually active control vote.
-
-A setting's existence does not establish that its branch is currently used. Some array-index-to-condition mappings are unresolved. The app shows timestamps and whether readings are fresh or cached. Setting tables are stored in this app's own internal data.
+- **Power and current.** Battery voltage × current gives the net power flowing into or out of the battery. This differs from USB input power or a wattmeter reading at the charger. ICL and FCC are the configured limits for input and battery current, respectively. Neither measures actual current.
+- **Temperature and controls.** LRP tables such as 45 W and 60 W are for comparison. The app does not use measured wattage to determine which table is active. It shows whether a temperature threshold was crossed separately from whether a control vote is active.
+- **Settings tables.** A setting can exist even when its conditions don’t currently apply. For some entries, the conditions corresponding to each array index are still unknown. The app stores tables in its internal storage and shows when they were updated and whether the values are fresh or cached.
 
 ## Power and data
 
-Monitoring runs only while the app is visible and stops in the background. There is no resident service or wake lock. The interval is configurable; while not charging, it is at least ten seconds. Up to 360 history points are kept in memory, without interpolating periods when monitoring stopped.
+Monitoring runs only while the app is visible in the foreground and stops in the background. The app uses no persistent service or wake lock. You can adjust the sampling interval. When the battery isn’t charging, samples are at least 10 seconds apart. The app keeps history in memory and leaves gaps when monitoring stops.
 
-The app has no network permission. JSON is exported only to a location you explicitly choose. The app does not write charging controls, system settings, services, or thermal protection.
+The app has no network permission. It writes JSON only when you request an export and only to the location you choose. It never writes to charging controls, system settings, services, or thermal protection.
 
-See the [developer guide (Japanese)](docs/DEVELOPMENT.md) for builds, validation, and signing. The app uses the [MIT License](LICENSE); dependency licenses are under **Info**. This is not an official Samsung app.
+## Release APK and development guides
 
-[Build environment / ビルド環境](docs/build-environment.md)
+The release APK stays small by using R8 to shrink code and resources and including only the English (`en`) and Japanese (`ja`) locales.
+
+For building, verification, and signing, see the [developer guide](docs/DEVELOPMENT.md) and [build environment](docs/build-environment.md).
+
+The app is available under the [MIT License](LICENSE). It is not an official Samsung app.
