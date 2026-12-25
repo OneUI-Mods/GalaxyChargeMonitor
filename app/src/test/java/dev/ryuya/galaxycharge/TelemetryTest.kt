@@ -39,7 +39,7 @@ class TelemetryTest {
     fun preservesNumericZeroAndEmptyPresenceFlagsAsDifferentTypes() {
         val p =
             PropertyParser.parse(
-                "GCM_CATALOG/1\n0\n@gcm:battery,zero\n00 00 00 00\n@gcm:battery,flag\n\nGCM_END\n"
+                "GCM_CATALOG/2\n0\n@gcm:battery,zero\n00 00 00 00\n@ok:4\n@gcm:battery,flag\n\n@ok:0\nGCM_END\n"
             )
         assertTrue(p.first { it.key.endsWith("flag") }.presence)
         assertEquals(listOf(0L), p.first { it.key.endsWith("zero") }.numbers())
@@ -99,7 +99,7 @@ class TelemetryTest {
 
     @Test(expected = IllegalArgumentException::class)
     fun rejectsMalformedCatalogHex() {
-        PropertyParser.parse("GCM_CATALOG/1\n0\n@gcm:bad\nreboot\nGCM_END")
+        PropertyParser.parse("GCM_CATALOG/2\n0\n@gcm:bad\nreboot\n@ok:1\nGCM_END")
     }
 
     @Test
@@ -122,5 +122,98 @@ class TelemetryTest {
         }
         assertTrue(ReadCommands.fields.size >= 40)
         assertTrue(ReadCommands.fields.all { it.matches(Regex("[a-z0-9_]+")) })
+    }
+
+    @Test
+    fun matchesOnlyEnabledVotesWithTheSameGroupSourceAndNonnegativeValue() {
+        for (result in listOf(
+            "FCC: voter=SOURCE type=Min v=2100",
+            "FCC: voter=OTHER type=Min v=2000",
+            "ICL: voter=SOURCE type=Min v=2000",
+            "FCC: voter=SOURCE type=Min v=-22",
+            "FCC: voter=SOURCE type=Min v=2000\nFCC: voter=OTHER type=Min v=2100",
+        )) {
+            val raw = "FCC: SOURCE: en=1 v=2000\nFCC: SOURCE: en=1 v=-22\n$result"
+            val snapshot = Snapshot(1, mapOf("status" to "Charging", "voter_status" to raw), true)
+            val assessment = ChargeAssessment.from(snapshot, emptyList())
+            assertTrue(result, snapshot.votes().none { it.winner })
+            assertTrue(result, assessment.controls.none { it.selected })
+            assertNull(snapshot.selectedVote("FCC"))
+        }
+        val raw = "FCC: voter=SOURCE type=Min v=0\nFCC: SOURCE: en=1 v=0\nICL: OTHER: en=0 v=0"
+        assertTrue(VoteParser.parse(raw).single().winner)
+    }
+
+    @Test
+    fun snapshotSharesTheReportButACopyWithNewFieldsHasItsOwnReport() {
+        val raw = "FCC: SOURCE: en=1 v=0\nFCC: voter=SOURCE type=Min v=0"
+        val snapshot = Snapshot(1, mapOf("status" to "Charging", "voter_status" to raw), true)
+        val assessment = ChargeAssessment.from(snapshot, emptyList())
+        assertSame(snapshot.votes(), snapshot.votes())
+        assertSame(snapshot.voteResults(), snapshot.voteResults())
+        assertSame(snapshot.selectedVote("FCC"), assessment.controls.single().vote)
+        assertTrue(assessment.controls.single().selected)
+        assertTrue(snapshot.copy(fields = emptyMap()).votes().isEmpty())
+    }
+
+    @Test
+    fun hexRoundTripsAllBytesAndPreservesLeadingZerosAndUnsignedValues() {
+        val bytes = ByteArray(256) { it.toByte() }
+        val text = Property("key", bytes).hex()
+        assertEquals(256 * 3 - 1, text.length)
+        assertTrue(text.startsWith("00 01 02 03 04"))
+        assertTrue(text.endsWith("fa fb fc fd fe ff"))
+        assertArrayEquals(bytes, PropertyParser.decodeHex(text.uppercase()))
+        assertArrayEquals(byteArrayOf(0, 10, -1), PropertyParser.decodeHex(" 00\t0A\r\nfF "))
+        assertEquals("", Property("flag", byteArrayOf()).hex())
+        assertEquals("00 01 ff", Property("raw", byteArrayOf(0, 1, -1)).display())
+        assertEquals("4294967295", Property("value", byteArrayOf(-1, -1, -1, -1)).display())
+        assertEquals("a · b", Property("name", "a\u0000b\u0000".toByteArray()).display())
+    }
+
+    @Test
+    fun rejectsOddHexInvalidDigitsAndJoinedBytes() {
+        for (hex in listOf("0", "0 1", "0x", "-1", "💡", "0123", "00 01g", "AA FF 1", "g0")) {
+            assertThrows(hex, IllegalArgumentException::class.java) { PropertyParser.decodeHex(hex) }
+        }
+    }
+
+    private fun catalogFrame(value: String) =
+        "GCM_CATALOG/2\n0\n@gcm:battery,first\n00\n@ok:1\n@gcm:battery,second\n$value\nGCM_END\n"
+
+    @Test
+    fun acceptsOnlyExplicitlySuccessfulEmptyPropertiesAndRejectsPartialTables() {
+        assertTrue(PropertyParser.parse(catalogFrame("@ok:0")).last().presence)
+        for (value in listOf(
+            "", "@error", "01\n@error", "@overflow", "aa\n@overflow", "@ok:1",
+            "00\n@ok:0", "00\n@ok:2", "00 01", "@ok:-1", "00\n@ok:1\n@ok:1",
+        )) {
+            assertThrows(value, IllegalArgumentException::class.java) { PropertyParser.parse(catalogFrame(value)) }
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            PropertyParser.parse("GCM_CATALOG/1\n0\n@gcm:old\n\nGCM_END\n")
+        }
+    }
+
+    @Test
+    fun acceptsExactlySixteenKiBAndRejectsAnyExtraByteOrTruncatedOutput() {
+        val hex = "aa ".repeat(16 * 1024)
+        val maximum = PropertyParser.parse(catalogFrame("$hex\n@ok:16384")).last()
+        assertEquals(16 * 1024, maximum.bytes.size)
+        assertEquals(hex.trimEnd(), maximum.hex())
+        for (value in listOf("$hex\n@ok:16385", "${hex}bb\n@ok:16384", "${hex}bb\n@ok:16385")) {
+            assertThrows(IllegalArgumentException::class.java) { PropertyParser.parse(catalogFrame(value)) }
+        }
+        assertTrue(ReadCommands.catalog.contains("-N 16385"))
+        assertFalse(ReadCommands.catalog.contains("| od"))
+    }
+
+    @Test
+    fun searchesDescriptionsUnitsEnglishTitlesKeysAndDisplayedValues() {
+        val description = SettingDescription("上限電流", "段階充電", "mA", "画面消灯時")
+        val row = SettingRow(Property("battery,charge_limit", byteArrayOf(0, 0, 1, 0)), description)
+        for (query in listOf("上限電流", "段階充電", "mA", "画面消灯時", "Charge Limit", "battery,charge_limit", "256")) {
+            assertTrue(query, query.lowercase() in row.searchText)
+        }
     }
 }

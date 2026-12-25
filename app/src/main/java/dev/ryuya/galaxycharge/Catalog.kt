@@ -14,79 +14,123 @@ internal data class SettingDescription(
     val note: String,
 )
 
-internal class Catalog(private val context: Context) {
-    val descriptions: Map<String, SettingDescription> = runCatching {
-        val a =
-            JSONArray(
-                context.assets.open("setting-metadata.json").bufferedReader().use { it.readText() }
-            )
-        (0 until a.length()).associate { i ->
-            val o = a.getJSONObject(i)
-            o.getString("key") to
-                SettingDescription(
-                    o.getString("label"),
-                    o.getString("category"),
-                    o.getString("unit"),
-                    o.getString("note"),
-                )
-        }
-    }
-        .getOrDefault(emptyMap())
-    var properties: List<Property> = emptyList()
-        private set
+/** 一覧の再表示や検索のたびにバイト列を変換しないよう、ワーカーで行を用意する。 */
+internal class SettingRow(property: Property, description: SettingDescription?) {
+    val key = property.key
+    val englishTitle = key.substringAfter(',').replace('_', ' ')
+    val japaneseTitle = description?.label ?: key
+    val presence = property.presence
+    val display = property.display()
+    val hex = property.hex()
+    val details = description?.let { if (it.note.isBlank()) it.unit else it.unit + "\n" + it.note }
+    val searchText = listOfNotNull(
+        key, englishTitle, japaneseTitle, display, description?.category, description?.note,
+        description?.unit, if (presence) "Presence flag 存在フラグ" else null,
+    ).joinToString(" ").lowercase()
+}
 
-    var captured: Long = 0L
-        private set
+internal class Catalog(
+    val properties: List<Property> = emptyList(),
+    val captured: Long = 0L,
+    val fresh: Boolean = false,
+    descriptions: Map<String, SettingDescription> = emptyMap(),
+) {
+    val rows = properties.map { SettingRow(it, descriptions[it.key]) }
+    private val byKey = properties.associateBy { it.key }
 
-    var fresh = false
-        private set
+    fun property(key: String): Property? = byKey[key]
+}
 
-    private val cache = AtomicFile(File(context.filesDir, "charging-properties-v1.json"))
+/** メタデータと端末キャッシュの入出力はすべてワーカー上で行う。 */
+internal class CatalogStore(private val context: Context) {
+    private val cache by lazy { AtomicFile(File(context.filesDir, "charging-properties-v2.json")) }
     private val generation = Build.FINGERPRINT + ":" + BuildConfig.VERSION_CODE
 
-    init {
-        runCatching {
-            require(cache.baseFile.length() <= 2_000_000)
-            val root = JSONObject(cache.openRead().bufferedReader().use { it.readText() })
-            require(root.getString("generation") == generation)
-            val a = root.getJSONArray("properties")
-            require(a.length() <= 1024)
-            properties =
-                (0 until a.length()).map { i ->
-                    val o = a.getJSONObject(i)
-                    val raw =
-                        "GCM_CATALOG/1\n0\n@gcm:" +
-                            o.getString("key") +
-                            "\n" +
-                            o.getString("hex") +
-                            "\nGCM_END\n"
-                    PropertyParser.parse(raw).single()
+    fun load(): Catalog {
+        val descriptions = descriptions(context)
+        return runCatching {
+            val root = synchronized(cacheLock) {
+                cache.openRead().use { stream ->
+                    require(stream.channel.size() in 1L..MAX_CACHE_SIZE)
+                    JSONObject(stream.bufferedReader().readText())
                 }
-            captured = root.getLong("captured")
-        }
-            .onFailure { properties = emptyList() }
+            }
+            require(root.getString("generation") == generation)
+            val array = root.getJSONArray("properties")
+            require(array.length() in 1..1024)
+            val keys = mutableSetOf<String>()
+            val properties = List(array.length()) { index ->
+                val entry = array.getJSONObject(index)
+                val key = entry.getString("key")
+                Frames.requireKey(key)
+                require(keys.add(key))
+                val bytes = PropertyParser.decodeHex(entry.get("hex") as String)
+                require(bytes.size == entry.getInt("size"))
+                Property(key, bytes)
+            }
+            Catalog(properties, root.getLong("captured"), false, descriptions)
+        }.getOrElse { Catalog() }
     }
 
-    fun replace(items: List<Property>) {
-        require(items.isNotEmpty() && items.size <= 1024) { "Charging settings unavailable" }
-        val time = System.currentTimeMillis()
-        val a = JSONArray()
-        items.forEach { a.put(JSONObject().put("key", it.key).put("hex", it.hex())) }
-        val root =
-            JSONObject().put("generation", generation).put("captured", time).put("properties", a)
-        var stream: java.io.FileOutputStream? = null
+    fun replace(items: List<Property>): Catalog {
+        require(items.size in 1..1024)
+        val keys = mutableSetOf<String>()
+        for (item in items) {
+            Frames.requireKey(item.key)
+            require(keys.add(item.key) && item.bytes.size <= PropertyParser.MAX_BYTES)
+        }
+        val catalog = Catalog(items, System.currentTimeMillis(), true, descriptions(context))
         try {
-            stream = cache.startWrite()
-            stream.write(root.toString().toByteArray(Charsets.UTF_8))
-            cache.finishWrite(stream)
-        } catch (error: Exception) {
-            stream?.let { cache.failWrite(it) }
-            // A cache failure must not discard a successful live read.
+            persist(catalog)
+        } catch (_: Exception) {
+            // 保存に失敗しても正常に取得できた値は画面に返す。
         }
-        properties = items
-        captured = time
-        fresh = true
+        return catalog
     }
 
-    fun property(key: String): Property? = properties.firstOrNull { it.key == key }
+    private fun persist(catalog: Catalog) {
+        val entries = JSONArray()
+        catalog.properties.forEach {
+            entries.put(JSONObject().put("key", it.key).put("size", it.bytes.size).put("hex", it.hex()))
+        }
+        val data = JSONObject().put("generation", generation)
+            .put("captured", catalog.captured).put("properties", entries)
+            .toString().toByteArray()
+        require(data.size <= MAX_CACHE_SIZE)
+        synchronized(cacheLock) {
+            val stream = cache.startWrite()
+            try {
+                stream.write(data)
+                cache.finishWrite(stream)
+            } catch (error: Exception) {
+                cache.failWrite(stream)
+                throw error
+            }
+        }
+    }
+
+    companion object {
+        private const val MAX_CACHE_SIZE = 2_000_000L
+        private val cacheLock = Any()
+        private var metadata: Map<String, SettingDescription>? = null
+
+        @Synchronized
+        private fun descriptions(context: Context): Map<String, SettingDescription> {
+            metadata?.let { return it }
+            return runCatching {
+                val array = JSONArray(
+                    context.assets.open("setting-metadata.json").bufferedReader().use { it.readText() }
+                )
+                (0 until array.length()).associate { index ->
+                    val entry = array.getJSONObject(index)
+                    entry.getString("key") to SettingDescription(
+                        entry.getString("label"),
+                        entry.getString("category"),
+                        entry.getString("unit"),
+                        entry.getString("note"),
+                    )
+                }
+            }.getOrDefault(emptyMap()).also { metadata = it }
+        }
+    }
 }

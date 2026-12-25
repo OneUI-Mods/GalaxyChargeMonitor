@@ -4,7 +4,7 @@ import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 
-/** A bounded, one-shot reader. There is no persistent root daemon or writable command API. */
+/** 時間と出力に上限を設けた単発の読み取り。常駐プロセスや書き込み用の経路は持たない。 */
 internal class RootReader : AutoCloseable {
     private val current = AtomicReference<Process?>()
     private val watchdog = ScheduledThreadPoolExecutor(1).apply { removeOnCancelPolicy = true }

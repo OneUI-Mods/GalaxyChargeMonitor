@@ -1,6 +1,6 @@
 package dev.ryuya.galaxycharge
 
-/** Fixed read commands only. No UI value or device output is interpolated into a command. */
+/** 読み取り専用の固定コマンドだけを使い、画面入力や端末の出力をコマンドに埋め込まない。 */
 internal object ReadCommands {
     val fields =
         listOf(
@@ -52,10 +52,11 @@ internal object ReadCommands {
             "store_mode",
             "check_ps_ready",
         )
+    private val fieldName = Regex("[a-z0-9_]+")
     val snapshot: String = buildString {
         append("printf 'GCM_SNAPSHOT/1\\n'; id -u; printf '@gcm:clock\\n'; date +%s; ")
         for (name in fields) {
-            require(name.matches(Regex("[a-z0-9_]+")))
+            require(fieldName.matches(name))
             append("printf '@gcm:$name\\n'; ")
             append("if [ -r /sys/class/power_supply/battery/$name ]; then ")
             append("head -c 32768 /sys/class/power_supply/battery/$name 2>/dev/null; ")
@@ -63,16 +64,24 @@ internal object ReadCommands {
         }
         append("printf 'GCM_END\\n'")
     }
+    // ファイル長と読み取り結果を両方返す。上限を超えた場合も先頭部分だけを採用しない。
     val catalog: String =
         """
-        printf 'GCM_CATALOG/1\n'; id -u;
+        printf 'GCM_CATALOG/2\n'; id -u;
         for p in /sys/firmware/devicetree/base/samsung_mobile_device/battery/*; do
             [ -f "${'$'}p" ] || continue;
             name=${'$'}{p##*/};
             case "${'$'}name" in *[!a-zA-Z0-9_,.-]*) continue;; esac;
             printf '@gcm:%s\n' "${'$'}name";
-            head -c 16384 "${'$'}p" 2>/dev/null | od -An -v -tx1;
-            printf '\n';
+            if ! size=$(stat -c %s "${'$'}p" 2>/dev/null); then
+                printf '@error\n';
+            elif [ "${'$'}size" -gt ${PropertyParser.MAX_BYTES} ]; then
+                printf '@overflow\n';
+            elif od -An -v -tx1 -N ${PropertyParser.MAX_BYTES + 1} "${'$'}p" 2>/dev/null; then
+                printf '\n@ok:%s\n' "${'$'}size";
+            else
+                printf '\n@error\n';
+            fi;
         done;
         printf 'GCM_END\n'
         """

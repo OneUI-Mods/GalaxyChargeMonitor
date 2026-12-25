@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate or verify notices against the resolved runtime. Never assumes an unknown license."""
+"""解決済みの実行時依存関係からライセンス台帳を生成・検査し、不明なライセンスは拒否する。"""
 import argparse
 import io
 import json
@@ -13,19 +13,40 @@ ASSETS = ROOT / "app/src/main/assets"
 CACHE = Path.home() / ".gradle/caches/modules-2/files-2.1"
 
 
+def catalog_entries(coordinates, version_name):
+    entries = [
+        dict(id="project", title="Galaxy Charge Monitor", version=version_name,
+             license="MIT", asset="legal/PROJECT-MIT.txt"),
+        dict(id="notices", title="Third-party notices", version="",
+             license="Bundled notices", asset="legal/THIRD-PARTY-NOTICES.txt"),
+    ]
+    for coordinate in coordinates:
+        group, module, version = coordinate.split(":")
+        asset = "legal/APACHE-2.0.txt"
+        if (group, module) == ("org.jetbrains.kotlin", "kotlin-stdlib"):
+            asset = f"legal/KOTLIN-{version}.txt"
+            assert (ASSETS / asset).is_file(), "Missing Kotlin notices: " + coordinate
+        entries.append(dict(id=group + ":" + module, title=module, version=version,
+                            license="Apache License 2.0", asset=asset,
+                            notice=coordinate + "\nCopyright belongs to the respective authors. See the bundled third-party notices."))
+    return entries
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--check", action="store_true")
     check = parser.parse_args().check
     coordinates = sorted(set((ROOT / "app/build/runtime-dependencies.txt").read_text().splitlines()))
+    version_name = re.search(r"versionName '([^']+)'", (ROOT / "app/build.gradle").read_text())[1]
+    entries = catalog_entries(coordinates, version_name)
     if check:
-        entries = json.loads((ASSETS / "legal/libraries.json").read_text())
-        assert {e["id"] + ":" + e["version"] for e in entries if ":" in e["id"]} == set(coordinates)
-        for e in entries:
-            assert (ASSETS / e["asset"]).is_file()
+        actual = json.loads((ASSETS / "legal/libraries.json").read_text())
+        assert actual == entries, "Library catalog or version mismatch"
+        for entry in entries:
+            asset = ASSETS / entry["asset"]
+            assert asset.is_file() and asset.stat().st_size, "Missing license: " + entry["id"]
         print(f"Legal catalog verified: {len(coordinates)} runtime components")
         return
-    entries = [dict(id="project", title="Galaxy Charge Monitor", version=re.search(r"versionName '([^']+)'", (ROOT / "app/build.gradle").read_text())[1], license="MIT", asset="legal/PROJECT-MIT.txt")]
     notices = []
     seen = set()
 
@@ -72,10 +93,6 @@ def main():
                     if "classes.jar" in archive.namelist():
                         with ZipFile(io.BytesIO(archive.read("classes.jar"))) as nested:
                             extract(nested, coordinate)
-        entries.append(dict(id=group + ":" + module, title=module, version=version,
-                            license="Apache License 2.0", asset="legal/APACHE-2.0.txt",
-                            notice=coordinate + "\nCopyright belongs to the respective authors. See the bundled third-party notices."))
-    entries.append(dict(id="notices", title="Third-party notices", version="", license="Bundled notices", asset="legal/THIRD-PARTY-NOTICES.txt"))
     (ASSETS / "legal/libraries.json").write_text(json.dumps(entries, ensure_ascii=False, indent=2) + "\n")
     (ASSETS / "legal/THIRD-PARTY-NOTICES.txt").write_text("\n\n".join(notices) + "\n")
     print(f"Generated {len(coordinates)} library entries and {len(seen)} embedded notices")

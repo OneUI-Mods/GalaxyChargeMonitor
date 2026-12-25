@@ -257,6 +257,9 @@ class LicenseDocumentsActivity : AppCompatActivity() {
             try {
                 body.text =
                     when {
+                        // Kotlinの告知で参照する共通の許諾文も同じ画面で読めるようにする。
+                        !showingNotice && item.id == "org.jetbrains.kotlin:kotlin-stdlib" ->
+                            read(item.asset) + "\n\n" + read("legal/APACHE-2.0.txt")
                         !showingNotice -> read(item.asset)
                         item.notice.startsWith("legal/") -> read(item.notice)
                         else -> item.notice

@@ -112,7 +112,10 @@ class ChargeAssessmentTest {
                 "Not charging" to ChargeReason.NOT_CHARGING,
                 "Full" to ChargeReason.FULL,
             )) {
-            val a = ChargeAssessment.from(sample(thermal, mapOf("status" to status)), table)
+            val stale = sample(thermal, mapOf("status" to status))
+            val a = ChargeAssessment.from(stale, table)
+            assertNull(stale.selectedVote("FCC"))
+            assertFalse(stale.votes().single().winner)
             assertEquals(reason, a.reason)
             assertTrue(a.controls.isEmpty())
         }
@@ -176,5 +179,41 @@ class ChargeAssessmentTest {
         assertEquals(ChargeReason.UNKNOWN, ChargeAssessment.from(stale, table).reason)
         val error = "FCC: VOTER_LRP_TEMP: en=1 v=-22\nFCC: voter=VOTER_LRP_TEMP type=Min v=-22"
         assertEquals(ChargeReason.UNKNOWN, ChargeAssessment.from(sample(error), table).reason)
+    }
+
+    @Test
+    fun distinguishesUnknownMatchingSourcesFromDifferentLimitsAndUnverifiedSelections() {
+        val unknown = sample("FCC: VOTER_FUTURE: en=1 v=4680\nFCC: voter=VOTER_FUTURE type=Min v=4680")
+        val assessment = ChargeAssessment.from(unknown, table)
+        val step = assessment.step!!
+        assertEquals(ChargeReason.UNKNOWN, assessment.reason)
+        assertTrue(step.valueMatches)
+        assertTrue(step.voteConsistent)
+        assertFalse(step.sourceSupported)
+        assertFalse(step.matchesCurrentLimit)
+        assertEquals(StepComparison.UNSUPPORTED_SOURCE, step.comparison)
+        val different = sample("FCC: VOTER_CABLE: en=1 v=4300\nFCC: voter=VOTER_CABLE type=Min v=4300")
+        assertEquals(StepComparison.DIFFERENT_VALUE, ChargeAssessment.from(different, table).step!!.comparison)
+        val contradictory = sample("FCC: VOTER_CABLE: en=1 v=4300\nFCC: voter=VOTER_CABLE type=Min v=4680")
+        val unconfirmed = ChargeAssessment.from(contradictory, table).step!!
+        assertTrue(unconfirmed.valueMatches)
+        assertFalse(unconfirmed.voteConsistent)
+        assertFalse(unconfirmed.inferredFromCable)
+        assertEquals(StepComparison.UNCONFIRMED, unconfirmed.comparison)
+        assertEquals(StepComparison.MATCH, ChargeAssessment.from(sample(), table).step!!.comparison)
+    }
+
+    @Test
+    fun laterCatalogReadsDoNotChangeHistoricalReasons() {
+        val history = SampleHistory()
+        val snapshot = sample()
+        val initial = ChargeAssessment.from(snapshot, emptyList())
+        history.record(BatteryRead(snapshot), initial)
+        val newer = snapshot.copy(time = 1001)
+        history.record(BatteryRead(newer), ChargeAssessment.from(newer, table))
+        assertSame(initial, history.samples.first().assessment)
+        assertNull(history.samples.first().assessment.step)
+        assertEquals(ChargeReason.UNKNOWN, history.samples.first().assessment.reason)
+        assertEquals(ChargeReason.LATE_STEP, history.samples.last().assessment.reason)
     }
 }

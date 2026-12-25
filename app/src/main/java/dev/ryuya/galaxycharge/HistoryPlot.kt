@@ -4,16 +4,17 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
+import android.util.TypedValue
 import android.view.View
-import java.util.Locale
 import com.google.android.material.color.MaterialColors
+import java.util.Locale
 import kotlin.math.max
 import kotlin.math.min
 
-/** A bounded, hardware-accelerated View. It redraws only when a new sample is displayed. */
+/** 履歴はメインスレッドで更新し、新しい測定値またはサイズ変更があるときだけ線を引き直す。 */
 internal class HistoryPlot(
     context: Context,
-    private val samples: List<Snapshot>,
+    private val samples: List<HistorySample>,
     private val temperature: Boolean,
 ) : View(context) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -22,25 +23,12 @@ internal class HistoryPlot(
         MaterialColors.getColor(this, com.google.android.material.R.attr.colorTertiary)
     private val textColor =
         MaterialColors.getColor(this, com.google.android.material.R.attr.colorOnSurfaceVariant)
-
-    private val readings = if (temperature) {
-        listOf(samples.map { it.temperature("temp") }, samples.map { it.temperature("lrp") })
-    } else listOf(samples.map(Snapshot::batteryWatts))
-    private val range = run {
-        var minValue = Double.POSITIVE_INFINITY
-        var maxValue = Double.NEGATIVE_INFINITY
-        for (series in readings) for (value in series) {
-            if (value == null) continue
-            minValue = min(minValue, value)
-            maxValue = max(maxValue, value)
-        }
-        if (minValue == Double.POSITIVE_INFINITY) null else minValue to maxValue
-    }
-    private val low = range?.first?.let { if (temperature) it - 2 else min(0.0, it - 1) } ?: 0.0
-    private val high = max(low + 1, (range?.second ?: low) + 2)
-    private val paths = readings.map { Path() }
+    private val paths = Array(if (temperature) 2 else 1) { Path() }
     private val labels = Array(4) { "" }
     private var labelLocale: Locale? = null
+    private var low = 0.0
+    private var high = 0.0
+    private var hasReadings = false
     private var plotDensity = 0f
     private var left = 0f
     private var top = 0f
@@ -49,19 +37,32 @@ internal class HistoryPlot(
     private var plottedWidth = -1
     private var plottedHeight = -1
 
+    fun samplesChanged() {
+        plottedWidth = -1
+        invalidate()
+    }
+
+    private fun reading(sample: HistorySample, series: Int): Double? = when {
+        sample.snapshot.error != null -> null
+        !temperature -> sample.watts
+        series == 0 -> sample.batteryTemperature
+        else -> sample.lrpTemperature
+    }
+
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        if (samples.size < 2 || range == null) return
+        if (samples.size < 2) return
         val metrics = resources.displayMetrics
         if (plottedWidth != width || plottedHeight != height || plotDensity != metrics.density) {
             rebuildPaths(metrics.density)
         }
+        if (!hasReadings) return
         val locale = Locale.getDefault(Locale.Category.FORMAT)
         if (locale != labelLocale) {
             for (i in labels.indices) labels[i] = String.format(locale, "%.0f", low + (high - low) * i / 3)
             labelLocale = locale
         }
-        paint.textSize = 11 * metrics.scaledDensity
+        paint.textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 11f, metrics)
         paint.color = textColor
         paint.strokeWidth = metrics.density
         for (i in labels.indices) {
@@ -84,29 +85,40 @@ internal class HistoryPlot(
         plottedWidth = width
         plottedHeight = height
         plotDensity = density
+        var minimum = Double.POSITIVE_INFINITY
+        var maximum = Double.NEGATIVE_INFINITY
+        for (series in paths.indices) for (sample in samples) {
+            val value = reading(sample, series) ?: continue
+            minimum = min(minimum, value)
+            maximum = max(maximum, value)
+        }
+        hasReadings = minimum != Double.POSITIVE_INFINITY
+        if (!hasReadings) return
+        val newLow = if (temperature) minimum - 2 else min(0.0, minimum - 1)
+        val newHigh = max(newLow + 1, maximum + 2)
+        if (low != newLow || high != newHigh) labelLocale = null
+        low = newLow
+        high = newHigh
         left = 46 * density
         top = 24 * density
         bottom = height - 32 * density
         right = width - 12 * density
-        val start = samples.first().time
-        val duration = max(1L, samples.last().time - start)
+        val start = samples.first().snapshot.time
+        val duration = max(1L, samples.last().snapshot.time - start)
         for (index in paths.indices) {
             val line = paths[index]
             line.rewind()
             var pen = false
-            var previous = start
-            for (position in samples.indices) {
-                val sample = samples[position]
-                val value = readings[index][position]
-                if (value == null || sample.error != null) {
+            for (sample in samples) {
+                val value = reading(sample, index)
+                if (value == null) {
                     pen = false
                     continue
                 }
-                val x = left + (sample.time - start).toFloat() / duration * (right - left)
+                val x = left + (sample.snapshot.time - start).toFloat() / duration * (right - left)
                 val y = bottom - ((value - low) / (high - low) * (bottom - top)).toFloat()
-                if (!pen || sample.time - previous > 90_000) line.moveTo(x, y) else line.lineTo(x, y)
+                if (!pen || sample.startsSegment) line.moveTo(x, y) else line.lineTo(x, y)
                 pen = true
-                previous = sample.time
             }
         }
     }

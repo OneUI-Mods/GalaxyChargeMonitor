@@ -29,16 +29,34 @@ internal enum class ControlKind {
     UNKNOWN,
 }
 
-internal data class ControlEvidence(val vote: Vote, val kind: ControlKind, val selected: Boolean)
+internal data class ControlEvidence(val vote: Vote, val kind: ControlKind) {
+    val selected: Boolean get() = vote.winner
+}
+
+internal enum class StepComparison { MATCH, DIFFERENT_VALUE, UNSUPPORTED_SOURCE, UNCONFIRMED }
 
 internal data class StepEvidence(
     val index: Int,
     val count: Int,
     val currentMa: Long,
     val maximumMa: Long,
-    val matchesCurrentLimit: Boolean,
-    val inferredFromCable: Boolean,
+    val valueMatches: Boolean,
+    val sourceSupported: Boolean,
+    val voteConsistent: Boolean,
+    private val cableSource: Boolean,
 ) {
+    val comparison: StepComparison
+        get() = when {
+            !voteConsistent -> StepComparison.UNCONFIRMED
+            !valueMatches -> StepComparison.DIFFERENT_VALUE
+            !sourceSupported -> StepComparison.UNSUPPORTED_SOURCE
+            else -> StepComparison.MATCH
+        }
+
+    val matchesCurrentLimit: Boolean get() = comparison == StepComparison.MATCH
+
+    val inferredFromCable: Boolean get() = cableSource && matchesCurrentLimit
+
     val reduced: Boolean
         get() = currentMa < maximumMa
 
@@ -46,7 +64,7 @@ internal data class StepEvidence(
         get() = index == count - 1
 }
 
-/** Evidence from one sample. Temperatures alone never identify an active limiter. */
+/** 測定時点の根拠を保存する。温度の値だけで制限制御の作動を断定しない。 */
 internal data class ChargeAssessment(
     val reason: ChargeReason,
     val controls: List<ControlEvidence> = emptyList(),
@@ -63,7 +81,7 @@ internal data class ChargeAssessment(
         private val controlGroups = setOf("FCC", "ICL", "CHGEN", "DCHG_OP", "FV", "DCFV")
 
         fun from(snapshot: Snapshot, properties: List<Property>): ChargeAssessment {
-            // Old readings are not interpreted as active limits after unplugging or filling up.
+            // 充電終了後の古い投票から現在の制限を推測しない。
             if (snapshot.text("status") == "Full") return ChargeAssessment(ChargeReason.FULL)
             if (snapshot.text("status") != "Charging")
                 return ChargeAssessment(
@@ -77,19 +95,7 @@ internal data class ChargeAssessment(
             if (!snapshot.root) return ChargeAssessment(ChargeReason.BASIC_ONLY)
 
             val results = snapshot.voteResults()
-            val controls =
-                snapshot.votes().map { vote ->
-                    ControlEvidence(
-                        vote,
-                        kind(vote.name),
-                        vote.value >= 0 &&
-                            results.any {
-                                it.group == vote.group &&
-                                    it.name == vote.name &&
-                                    it.value == vote.value
-                            },
-                    )
-                }
+            val controls = snapshot.votes().map { ControlEvidence(it, kind(it.name)) }
             val selected = controls.filter { it.selected && it.vote.group in controlGroups }
             val step = stepEvidence(snapshot, properties, results)
             val reason =
@@ -137,20 +143,16 @@ internal data class ChargeAssessment(
             if (table.size != count || index !in table.indices || table.any { it !in 1..100_000 })
                 return null
             val fcc = results.singleOrNull { it.group == "FCC" }
-            // A cable vote contains the programmed step on this firmware, but is not an
-            // explicit causal report. Retain that distinction instead of claiming certainty.
-            val allowedWinner = fcc?.name in setOf("VOTER_CABLE", "VOTER_DC_STEP_CHARGE")
-            val consistentVote =
-                snapshot.votes().any {
-                    it.group == "FCC" && it.name == fcc?.name && it.value == fcc.value
-                }
+            // 接続種別の設定と段階表が一致しても、因果関係は推定にとどめる。
             return StepEvidence(
                 index,
                 count,
                 table[index],
                 table.max(),
-                allowedWinner && consistentVote && fcc?.value == table[index],
-                fcc?.name == "VOTER_CABLE",
+                valueMatches = fcc?.value == table[index],
+                sourceSupported = fcc?.name == "VOTER_CABLE" || fcc?.name == "VOTER_DC_STEP_CHARGE",
+                voteConsistent = snapshot.selectedVote("FCC") != null,
+                cableSource = fcc?.name == "VOTER_CABLE",
             )
         }
 

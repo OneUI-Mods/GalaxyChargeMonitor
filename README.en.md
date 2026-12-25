@@ -20,7 +20,7 @@ Available readings and how much the app can interpret depend on the Galaxy model
 - **Battery and temperatures.** View net battery-side power, voltage, current, charge level, and temperatures for the battery, LRP, charger IC, USB, and other sensors.
 - **Charging controls.** Check the direct charging state and stage, input current limit (ICL), battery current limit (FCC), active control votes, and the driver’s selections.
 - **Thermal settings.** Check the device’s activation and recovery temperatures. Compare screen-on and screen-off settings in LRP tables such as 45 W and 60 W.
-- **Charging settings.** Search all settings read from the device by name, description, or value and inspect the original bytes.
+- **Charging settings.** Search by Japanese or English name, description, unit, or value and inspect the original bytes. If monitoring is paused, resume it before refreshing the table.
 - **History.** Graphs show up to 360 samples of net battery-side power and temperature from the current session. To keep the history, tap **Export JSON**.
 
 ## Appearance and licenses
@@ -39,7 +39,7 @@ Open **Open-source licenses** on the **Info** tab to view licenses for the app a
 
 Monitoring runs only while the app is visible in the foreground and stops in the background. The app uses no persistent service or wake lock. You can adjust the sampling interval. When the battery isn’t charging, samples are at least 10 seconds apart. The app keeps history in memory and leaves gaps when monitoring stops.
 
-The app has no network permission. It writes JSON only when you request an export and only to the location you choose. It never writes to charging controls, system settings, services, or thermal protection.
+The app has no network permission. When you tap **Export JSON**, the app saves the current history and settings to a temporary file in its private storage. It deletes this file after copying the data to your chosen location or when you cancel. It never writes to charging controls, system settings, services, or thermal protection.
 
 ## Release APK and development guides
 

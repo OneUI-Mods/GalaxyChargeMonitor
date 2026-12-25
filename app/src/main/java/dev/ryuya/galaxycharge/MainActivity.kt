@@ -1,29 +1,33 @@
 package dev.ryuya.galaxycharge
 
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.IntentFilter
-import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.text.Editable
-import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
-import androidx.lifecycle.ViewModel
-import androidx.lifecycle.ViewModelProvider
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.isVisible
+import androidx.core.widget.doAfterTextChanged
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.recyclerview.widget.ConcatAdapter
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.appbar.MaterialToolbar
 import com.google.android.material.bottomnavigation.BottomNavigationView
 import com.google.android.material.button.MaterialButton
@@ -32,7 +36,6 @@ import com.google.android.material.chip.Chip
 import com.google.android.material.chip.ChipGroup
 import com.google.android.material.color.DynamicColors
 import com.google.android.material.color.MaterialColors
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
 import com.google.android.material.textview.MaterialTextView
@@ -40,23 +43,33 @@ import java.text.DateFormat
 import java.util.Date
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
-import org.json.JSONArray
-import org.json.JSONObject
 
 // 配色切替による画面再作成でも測定履歴と一時停止状態を引き継ぐ。
 internal class MonitorSession : ViewModel() {
-    var snapshot = Snapshot(0, emptyMap(), false)
-    val samples = ArrayDeque<Snapshot>()
+    var latest = HistorySample(
+        Snapshot(0, emptyMap(), false), ChargeAssessment(ChargeReason.UNKNOWN), true,
+    )
+    val history = SampleHistory()
     var paused = false
+    var rootWanted: Boolean? = null
+    var rootFailed = false
+    var failure: ReadFailure? = null
+    var catalog = Catalog()
+    var cacheLoaded = false
+    var catalogState = CatalogState.UNREQUESTED
+    var query = ""
 }
 
 class MainActivity : AppCompatActivity() {
     private val session by lazy { ViewModelProvider(this)[MonitorSession::class.java] }
+    private val exports by lazy { ViewModelProvider(this)[ExportSession::class.java] }
     private val main = Handler(Looper.getMainLooper())
     private var worker: ExecutorService? = null
     private var reader: RootReader? = null
-    private lateinit var catalog: Catalog
+    private val catalogStore by lazy { CatalogStore(applicationContext) }
+    private val catalog get() = session.catalog
     private lateinit var body: LinearLayout
+    private lateinit var content: FrameLayout
     private lateinit var scroll: ScrollView
     private lateinit var status: TextView
     private lateinit var connect: MaterialButton
@@ -65,20 +78,17 @@ class MainActivity : AppCompatActivity() {
     private var paused: Boolean
         get() = session.paused
         set(value) { session.paused = value }
-    private var rootWanted = false
     private var busy = false
+    private var pollAgain = false
     private var epoch = 0
     private var page = 0
-    private var requestCatalog = false
-    private var catalogAttempted = false
-    private var catalogError: String? = null
-    private var lastError: String? = null
-    private var snapshot: Snapshot
-        get() = session.snapshot
-        set(value) { session.snapshot = value }
-    private val samples get() = session.samples
+    private val snapshot get() = session.latest.snapshot
+    private val samples get() = session.history.samples
     private var interval = 5
     private val poll = Runnable { collect() }
+    private val bindings = mutableListOf<() -> Unit>()
+    private var exportButton: MaterialButton? = null
+    private val side by lazy { dp(maxOf(16, (resources.configuration.screenWidthDp - 640) / 2)) }
     private val statusDot by lazy {
         GradientDrawable().apply {
             shape = GradientDrawable.OVAL
@@ -87,25 +97,46 @@ class MainActivity : AppCompatActivity() {
         }
     }
     private val export =
-        registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri
-            ->
-            if (uri != null) {
-                runCatching {
-                    contentResolver.openOutputStream(uri)?.bufferedWriter()?.use {
-                        it.write(exportJson())
-                    } ?: error("No output")
+        registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+            exports.complete(uri)
+        }
+
+    private fun observeExport() {
+        exports.state.observe(this) { state ->
+            updateExportButton()
+            when (state) {
+                ExportSession.State.READY -> {
+                    exports.state.value = ExportSession.State.PICKING
+                    try {
+                        export.launch("galaxy-charge-${System.currentTimeMillis()}.json")
+                    } catch (_: ActivityNotFoundException) {
+                        exports.complete(null, launchFailed = true)
+                    } catch (_: SecurityException) {
+                        exports.complete(null, launchFailed = true)
+                    }
                 }
-                    .onSuccess { toast(R.string.exported) }
-                    .onFailure { toast(R.string.export_failed) }
+                ExportSession.State.SUCCEEDED, ExportSession.State.FAILED -> {
+                    toast(if (state == ExportSession.State.SUCCEEDED) R.string.exported else R.string.export_failed)
+                    exports.state.value = ExportSession.State.IDLE
+                }
+                else -> Unit
             }
         }
+    }
+
+    private fun updateExportButton() {
+        exportButton?.isEnabled = samples.isNotEmpty() && exports.state.value == ExportSession.State.IDLE
+    }
 
     override fun onCreate(state: Bundle?) {
         if (isMaterialYouEnabled(this)) DynamicColors.applyToActivityIfAvailable(this)
         super.onCreate(state)
         WindowCompat.setDecorFitsSystemWindows(window, false)
-        catalog = Catalog(this)
-        rootWanted = getPreferences(0).getBoolean("root_connected", false)
+        exports.restore(state)
+        observeExport()
+        if (session.rootWanted == null) {
+            session.rootWanted = getPreferences(0).getBoolean("root_connected", false)
+        }
         interval =
             getPreferences(0).getInt("interval", 5).takeIf { it in listOf(2, 5, 10, 30) } ?: 5
         val layout =
@@ -113,17 +144,6 @@ class MainActivity : AppCompatActivity() {
                 orientation = LinearLayout.VERTICAL
                 setBackgroundColor(color(com.google.android.material.R.attr.colorSurface))
             }
-        // Bottom inset is handled by the navigation bar itself (see below); padding it here
-        // as well produced a large empty band under the tabs.
-        ViewCompat.setOnApplyWindowInsetsListener(layout) { view, insets ->
-            val safe =
-                insets.getInsets(
-                    WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
-                )
-            view.setPadding(safe.left, safe.top, safe.right, 0)
-            insets
-        }
-        val side = dp(maxOf(16, (resources.configuration.screenWidthDp - 640) / 2))
         val toolbar =
             MaterialToolbar(this).apply {
                 title = getString(R.string.app_name)
@@ -140,7 +160,7 @@ class MainActivity : AppCompatActivity() {
                 setContentInsetsRelative(side, side)
             }
         layout.addView(toolbar)
-        // Live status as a compact pill with a state dot.
+        // 状態表示は測定ごとに時刻と色を更新する。
         status =
             label(getString(R.string.basic_only), 12).apply {
                 setTextColor(color(com.google.android.material.R.attr.colorOnSurface))
@@ -167,10 +187,12 @@ class MainActivity : AppCompatActivity() {
             MaterialButton(this).apply {
                 setText(R.string.connect)
                 setOnClickListener {
-                    rootWanted = true
-                    if (catalog.properties.isEmpty()) requestCatalog = true
-                    lastError = null
+                    session.rootWanted = true
+                    if (session.catalogState == CatalogState.FAILED)
+                        session.catalogState = CatalogState.UNREQUESTED
                     paused = false
+                    updateStatus()
+                    updatePage()
                     scheduleNow()
                 }
             }
@@ -184,14 +206,9 @@ class MainActivity : AppCompatActivity() {
                     setText(R.string.pause)
                     setOnClickListener {
                         paused = !paused
-                        if (paused) {
-                            epoch++
-                            busy = false
-                            reader?.close()
-                            reader = null
-                            main.removeCallbacks(poll)
-                        } else scheduleNow()
+                        if (paused) cancelRead() else scheduleNow()
                         updateStatus()
+                        updatePage()
                     }
                 }
         actions.setPadding(side, 0, side, dp(4))
@@ -201,13 +218,8 @@ class MainActivity : AppCompatActivity() {
         actions.addView(pause, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(8) })
         layout.addView(actions)
         scroll = ScrollView(this).apply { isFillViewport = true }
-        body =
-            LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(side, dp(8), side, dp(24))
-            }
-        scroll.addView(body)
-        layout.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        content = FrameLayout(this)
+        layout.addView(content, LinearLayout.LayoutParams(-1, 0, 1f))
         val nav = BottomNavigationView(this)
         nav.labelVisibilityMode =
             com.google.android.material.navigation.NavigationBarView.LABEL_VISIBILITY_LABELED
@@ -229,9 +241,28 @@ class MainActivity : AppCompatActivity() {
             )
         for (i in labels.indices) nav.menu.add(0, i + 1, i, labels[i]).setIcon(icons[i])
         nav.setOnItemSelectedListener {
-            page = it.itemId - 1
-            render(false)
+            val next = it.itemId - 1
+            if (next != page) {
+                if (page == 2) WindowCompat.getInsetsController(window, layout).hide(WindowInsetsCompat.Type.ime())
+                page = next
+                buildPage()
+                ViewCompat.requestApplyInsets(layout)
+            }
             true
+        }
+        // 通常の下端余白はナビゲーション側に任せ、検索中はキーボード分を一度だけ確保する。
+        ViewCompat.setOnApplyWindowInsetsListener(layout) { view, insets ->
+            val safe = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+            )
+            val keyboard = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
+            val searching = page == 2 && keyboard > safe.bottom
+            toolbar.isVisible = !searching
+            status.isVisible = !searching
+            actions.isVisible = !searching
+            nav.isVisible = !searching
+            view.setPadding(safe.left, safe.top, safe.right, if (searching) keyboard else 0)
+            insets
         }
         ViewCompat.setOnApplyWindowInsetsListener(nav) { view, insets ->
             val bottom =
@@ -251,33 +282,55 @@ class MainActivity : AppCompatActivity() {
             isAppearanceLightStatusBars = !dark
             isAppearanceLightNavigationBars = !dark
         }
-        if (paused || snapshot.time != 0L) updateStatus()
-        if (state == null || state.getInt("page") == 0) render(false)
-        else nav.selectedItemId = state.getInt("page") + 1
-        if (state != null) scroll.post { scroll.scrollTo(0, state.getInt("pageOffset")) }
+        updateStatus()
+        val restoredPage = state?.getInt("page") ?: 0
+        if (restoredPage in 1..4) nav.selectedItemId = restoredPage + 1 else buildPage()
+        if (state != null && page != 2) scroll.post { scroll.scrollTo(0, state.getInt("pageOffset")) }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putInt("page", page)
         outState.putInt("pageOffset", scroll.scrollY)
+        exports.save(outState)
         super.onSaveInstanceState(outState)
     }
 
     override fun onStart() {
         super.onStart()
         visible = true
-        worker = Executors.newSingleThreadExecutor()
-        reader = RootReader()
-        scheduleNow()
+        val executor = Executors.newSingleThreadExecutor()
+        worker = executor
+        if (session.cacheLoaded) {
+            scheduleNow()
+            return
+        }
+        executor.execute {
+            val cached = catalogStore.load()
+            main.post {
+                if (worker !== executor) return@post
+                session.cacheLoaded = true
+                session.catalog = cached
+                if (cached.properties.isNotEmpty()) session.catalogState = CatalogState.READY
+                updatePage()
+                scheduleNow()
+            }
+        }
+    }
+
+    private fun cancelRead() {
+        epoch++
+        busy = false
+        pollAgain = false
+        main.removeCallbacks(poll)
+        reader?.close()
+        reader = null
+        session.history.interrupt()
+        session.catalogState = session.catalogState.cancelled()
     }
 
     override fun onStop() {
         visible = false
-        epoch++
-        busy = false
-        main.removeCallbacks(poll)
-        reader?.close()
-        reader = null
+        cancelRead()
         worker?.shutdownNow()
         worker = null
         super.onStop()
@@ -285,63 +338,63 @@ class MainActivity : AppCompatActivity() {
 
     private fun scheduleNow() {
         main.removeCallbacks(poll)
-        if (visible && !paused) main.post(poll)
+        if (visible && !paused && session.cacheLoaded) {
+            if (busy) pollAgain = true else main.post(poll)
+        }
     }
 
     private fun collect() {
+        val executor = worker ?: return
         if (!visible || paused || busy) return
         busy = true
         val generation = epoch
-        val useRoot = rootWanted
-        val readCatalog =
-            useRoot && ((!catalogAttempted && catalog.properties.isEmpty()) || requestCatalog)
-        if (readCatalog) catalogAttempted = true
+        val useRoot = session.rootWanted == true
+        val readCatalog = useRoot && session.catalogState == CatalogState.UNREQUESTED
+        if (readCatalog) {
+            session.catalogState = CatalogState.LOADING
+            if (page == 2) updatePage()
+        }
         val source = reader ?: RootReader().also { reader = it }
-        worker?.execute {
-            var properties: List<Property>? = null
-            var catalogFailed = false
-            val result = runCatching {
-                if (!useRoot) basic()
-                else {
-                    val s = source.snapshot().withPowerSource(batteryBroadcast())
-                    if (readCatalog)
-                        runCatching { source.catalog().also { require(it.isNotEmpty()) } }
-                            .onSuccess { properties = it }
-                            .onFailure { catalogFailed = true }
-                    s
-                }
+        val previous = snapshot
+        val currentCatalog = catalog
+        executor.execute {
+            val read = readBattery(previous, if (useRoot) source::snapshot else null, ::basic) {
+                it.withPowerSource(batteryBroadcast())
             }
+            val updated = if (readCatalog && !read.rootFailed) {
+                runCatching { catalogStore.replace(source.catalog()) }.getOrNull()
+            } else null
+            val assessment = if (read.hasNewReading) {
+                ChargeAssessment.from(read.snapshot, (updated ?: currentCatalog).properties)
+            } else null
             main.post {
                 if (!visible || paused || epoch != generation) return@post
                 busy = false
-                result
-                    .onSuccess { s ->
-                        snapshot = s
-                        if (properties != null) {
-                            runCatching { catalog.replace(properties!!) }
-                                .onSuccess { catalogError = null }
-                                .onFailure { catalogError = getString(R.string.catalog_error) }
-                        }
-                        if (readCatalog) requestCatalog = false
-                        if (catalogFailed) catalogError = getString(R.string.catalog_error)
-                        if (s.root) {
-                            getPreferences(0).edit().putBoolean("root_connected", true).apply()
-                            lastError = null
-                        }
-                        samples.addLast(s)
-                        while (samples.size > 360) samples.removeFirst()
+                if (readCatalog) {
+                    if (updated != null) session.catalog = updated
+                    session.catalogState = if (updated == null) CatalogState.FAILED else CatalogState.READY
+                }
+                if (useRoot) {
+                    session.rootFailed = read.rootFailed
+                    // 進行中の読み取りの後に届いた再取得要求は、その読み取りの失敗で取り消さない。
+                    val connected = !read.rootFailed
+                    session.rootWanted = connected || pollAgain
+                    val preferences = getPreferences(0)
+                    if (preferences.getBoolean("root_connected", false) != connected) {
+                        preferences.edit().putBoolean("root_connected", connected).apply()
                     }
-                    .onFailure {
-                        rootWanted = false
-                        getPreferences(0).edit().putBoolean("root_connected", false).apply()
-                        lastError = getString(R.string.read_error)
-                        snapshot = basic().copy(error = lastError)
-                    }
+                }
+                session.failure = read.failure
+                session.history.record(read, assessment)?.let { session.latest = it }
                 updateStatus()
-                if (page != 2) render(true) else if (properties != null) render(true)
-                val delay =
-                    if (snapshot.text("status") == "Charging") interval else maxOf(interval, 10)
-                main.postDelayed(poll, delay * 1000L)
+                if (page != 2 || readCatalog) updatePage()
+                if (pollAgain) {
+                    pollAgain = false
+                    scheduleNow()
+                } else {
+                    val delay = if (snapshot.text("status") == "Charging") interval else maxOf(interval, 10)
+                    main.postDelayed(poll, delay * 1000L)
+                }
             }
         }
     }
@@ -383,6 +436,7 @@ class MainActivity : AppCompatActivity() {
                     ?.takeIf { it != Int.MIN_VALUE }?.let { put("current_now", it.toString()) }
             }
         }
+        check(values.isNotEmpty()) { "Battery information unavailable" }
         return Snapshot(System.currentTimeMillis(), values, false).withPowerSource(intent)
     }
 
@@ -398,16 +452,29 @@ class MainActivity : AppCompatActivity() {
         return getString(label)
     }
 
+    private fun readError(): Int? = when (session.failure) {
+        ReadFailure.ROOT -> R.string.read_error
+        ReadFailure.BASIC -> R.string.basic_read_error
+        ReadFailure.BOTH -> R.string.both_read_error
+        ReadFailure.POWER_SOURCE -> R.string.power_source_error
+        null -> if (session.rootFailed) R.string.read_error else null
+    }
+
     private fun updateStatus() {
-        val time = DateFormat.getTimeInstance(DateFormat.MEDIUM).format(Date(snapshot.time))
-        status.text =
-            (if (paused) getString(R.string.paused)
-            else if (snapshot.root) getString(R.string.root_connected)
-            else getString(R.string.basic_only)) + " · " + time
+        val disconnected = session.failure == ReadFailure.BASIC || session.failure == ReadFailure.BOTH
+        val message = when {
+            paused -> R.string.paused
+            disconnected -> R.string.no_reading
+            snapshot.root -> R.string.root_connected
+            else -> R.string.basic_only
+        }
+        val time = if (snapshot.time == 0L) "" else
+            " · " + DateFormat.getTimeInstance(DateFormat.MEDIUM).format(Date(snapshot.time))
+        status.updateText(getString(message) + time)
         statusDot.setColor(
             color(
                 when {
-                    lastError != null -> androidx.appcompat.R.attr.colorError
+                    readError() != null -> androidx.appcompat.R.attr.colorError
                     paused -> com.google.android.material.R.attr.colorOutline
                     snapshot.root -> androidx.appcompat.R.attr.colorPrimary
                     else -> com.google.android.material.R.attr.colorTertiary
@@ -415,204 +482,209 @@ class MainActivity : AppCompatActivity() {
             )
         )
         status.invalidate()
-        connect.visibility = if (snapshot.root && lastError == null) View.GONE else View.VISIBLE
-        connect.setText(if (lastError != null) R.string.retry else R.string.connect)
-        pause.setText(if (paused) R.string.resume else R.string.pause)
+        connect.isVisible = !snapshot.root || session.rootFailed
+        connect.updateText(getString(if (session.rootFailed) R.string.retry else R.string.connect))
+        pause.updateText(getString(if (paused) R.string.resume else R.string.pause))
     }
 
-    private fun render(keepScroll: Boolean) {
-        val y = if (keepScroll) scroll.scrollY else 0
-        body.removeAllViews()
-        when (page) {
-            0 -> overview()
-            1 -> limits()
-            2 -> settings()
-            3 -> history()
-            else -> info()
+    /** タブを切り替えたときだけビューを構築し、測定時は登録済みの表示項目を更新する。 */
+    private fun buildPage() {
+        bindings.clear()
+        exportButton = null
+        content.removeAllViews()
+        scroll.removeAllViews()
+        body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        if (page == 2) {
+            settings()
+        } else {
+            body.setPadding(side, dp(8), side, dp(24))
+            scroll.addView(body)
+            scroll.scrollTo(0, 0)
+            content.addView(scroll)
+            when (page) {
+                0 -> overview()
+                1 -> limits()
+                3 -> history()
+                else -> info()
+            }
         }
-        scroll.post { scroll.scrollTo(0, y) }
+        updatePage()
+    }
+
+    private fun updatePage() {
+        bindings.forEach { it() }
+    }
+
+    private fun TextView.updateText(value: String) {
+        if (!android.text.TextUtils.equals(text, value)) text = value
+    }
+
+    private fun TextView.showText(value: String?) {
+        isVisible = value != null
+        if (value != null) updateText(value)
+    }
+
+    private fun liveLabel(size: Int, bold: Boolean = false, text: () -> String?): MaterialTextView {
+        val view = label("", size, bold)
+        bindings.add { view.showText(text()) }
+        return view
+    }
+
+    private fun limit(group: String): String? {
+        val result = snapshot.voteResults().singleOrNull { it.group == group } ?: return null
+        if (result.value < 0) return null
+        val source = snapshot.selectedVote(group)?.name ?: getString(R.string.unconfirmed_result)
+        return "${result.value} mA · $source"
     }
 
     private fun overview() {
-        if (lastError != null) callout(lastError!!, error = true)
+        errorCallout()
         card {
             addView(eyebrow(getString(R.string.battery_power)))
             addView(
-                label(snapshot.batteryWatts()?.let { "%.2f W".format(it) } ?: "— W", 42, true)
+                liveLabel(42, true) { session.latest.watts?.let { "%.2f W".format(it) } ?: "— W" }
                     .apply { setPadding(0, dp(2), 0, dp(6)) }
             )
             addView(label(getString(R.string.power_note), 12))
             divider(this)
-            pair(this, R.string.power_source, powerSourceLabel())
+            pair(this, R.string.power_source) { powerSourceLabel() }
         }
         assessmentCard()
         metrics(
             listOf(
-                R.string.battery_level to number("capacity", 1.0, "%"),
-                R.string.voltage to number("voltage_now", 1e6, "V"),
-                R.string.battery_current to number("current_now", 1e6, "A"),
-                R.string.lrp_temp to temperature("lrp"),
-                R.string.battery_temp to temperature("temp"),
-                R.string.usb_temp to temperature("usb_temp"),
+                R.string.battery_level to { number("capacity", 1.0, "%") },
+                R.string.voltage to { number("voltage_now", 1e6, "V") },
+                R.string.battery_current to { number("current_now", 1e6, "A") },
+                R.string.lrp_temp to { temperature("lrp") },
+                R.string.battery_temp to { temperature("temp") },
+                R.string.usb_temp to { temperature("usb_temp") },
             )
         )
         card {
-            pair(this, R.string.charging_state, snapshot.text("status"))
-            if (snapshot.root) pair(this, R.string.charging_method, snapshot.text("charging_type"), true)
-            pair(this, R.string.direct_state, snapshot.text("direct_charging_chg_status"), true)
-            pair(
-                this,
-                R.string.direct_step,
+            pair(this, R.string.charging_state) { snapshot.text("status") }
+            pair(this, R.string.charging_method, true, rootOnly = true) { snapshot.text("charging_type") }
+            pair(this, R.string.direct_state, true) { snapshot.text("direct_charging_chg_status") }
+            pair(this, R.string.direct_step, true) {
                 snapshot.text("direct_charging_step")?.let {
                     if (it == "-1") getString(R.string.step_unused) else it
-                },
-                true,
-            )
+                }
+            }
         }
         card {
             addView(eyebrow(getString(R.string.current_limits)))
-            val votes = snapshot.voteResults().filter { it.value >= 0 }
-            pair(
-                this,
-                R.string.input_limit,
-                votes.firstOrNull { it.group == "ICL" }?.let { "${it.value} mA · ${it.name}" },
-            )
-            pair(
-                this,
-                R.string.battery_limit,
-                votes.firstOrNull { it.group == "FCC" }?.let { "${it.value} mA · ${it.name}" },
-                true,
-            )
+            pair(this, R.string.input_limit) { limit("ICL") }
+            pair(this, R.string.battery_limit, true) { limit("FCC") }
         }
     }
 
     private fun assessmentCard() {
-        val assessment = ChargeAssessment.from(snapshot, catalog.properties)
-        val reason = assessment.reason
-        val inferred =
-            reason in setOf(ChargeReason.LATE_STEP, ChargeReason.STEP) &&
-                assessment.step?.matchesCurrentLimit == true &&
-                assessment.step.inferredFromCable
-        val title =
-            when (reason) {
-                ChargeReason.NOT_CHARGING -> R.string.reason_not_charging
-                ChargeReason.FULL -> R.string.reason_full
-                ChargeReason.BASIC_ONLY -> R.string.reason_basic
-                ChargeReason.THERMAL -> R.string.reason_thermal
-                ChargeReason.PROTECTION -> R.string.reason_protection
-                ChargeReason.OTHER_CONTROL -> R.string.reason_other
-                ChargeReason.CONSTANT_VOLTAGE -> R.string.reason_cv
-                ChargeReason.LATE_STEP -> R.string.reason_late_step
-                ChargeReason.STEP -> R.string.reason_step
-                ChargeReason.UNKNOWN -> R.string.reason_unknown
-            }
-        val explanation =
-            when (reason) {
-                ChargeReason.NOT_CHARGING -> R.string.reason_not_charging_body
-                ChargeReason.FULL -> R.string.reason_full_body
-                ChargeReason.BASIC_ONLY -> R.string.reason_basic_body
-                ChargeReason.THERMAL -> R.string.reason_thermal_body
-                ChargeReason.PROTECTION -> R.string.reason_protection_body
-                ChargeReason.OTHER_CONTROL -> R.string.reason_other_body
-                ChargeReason.CONSTANT_VOLTAGE -> R.string.reason_cv_body
-                ChargeReason.LATE_STEP,
-                ChargeReason.STEP -> R.string.reason_step_body
-                ChargeReason.UNKNOWN -> R.string.reason_unknown_body
-            }
         card(hero = true) {
             addView(eyebrow(getString(R.string.why_now)))
-            val step = assessment.step
-            val heading =
-                if (reason == ChargeReason.LATE_STEP && step != null) getString(title, step.index)
-                else getString(title)
-            addView(label(heading, 22, true).apply { setPadding(0, dp(4), 0, dp(8)) })
-            val badge =
-                when {
+            val heading = label("", 22, true).apply { setPadding(0, dp(4), 0, dp(8)) }
+            val badge = pill("")
+            val explanation = label("", 14)
+            val evidence = label("", 14)
+            val correlation = label(getString(R.string.reason_step_correlation), 12)
+            val thermal = label("", 13)
+            val controls = label("", 13)
+            val limitations = label(getString(R.string.reason_not_exhaustive), 12)
+            addView(heading)
+            addView(badge, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = dp(8) })
+            addView(explanation)
+            addView(evidence)
+            addView(correlation)
+            addView(thermal)
+            addView(controls)
+            addView(limitations)
+            bindings.add {
+                val assessment = session.latest.assessment
+                val reason = assessment.reason
+                val step = assessment.step
+                val inferred = (reason == ChargeReason.LATE_STEP || reason == ChargeReason.STEP) &&
+                    step?.matchesCurrentLimit == true && step.inferredFromCable
+                val title = when (reason) {
+                    ChargeReason.NOT_CHARGING -> R.string.reason_not_charging
+                    ChargeReason.FULL -> R.string.reason_full
+                    ChargeReason.BASIC_ONLY -> R.string.reason_basic
+                    ChargeReason.THERMAL -> R.string.reason_thermal
+                    ChargeReason.PROTECTION -> R.string.reason_protection
+                    ChargeReason.OTHER_CONTROL -> R.string.reason_other
+                    ChargeReason.CONSTANT_VOLTAGE -> R.string.reason_cv
+                    ChargeReason.LATE_STEP -> R.string.reason_late_step
+                    ChargeReason.STEP -> R.string.reason_step
+                    ChargeReason.UNKNOWN -> R.string.reason_unknown
+                }
+                heading.showText(
+                    if (reason == ChargeReason.LATE_STEP && step != null) getString(title, step.index)
+                    else getString(title)
+                )
+                val detail = when (reason) {
+                    ChargeReason.NOT_CHARGING -> R.string.reason_not_charging_body
+                    ChargeReason.FULL -> R.string.reason_full_body
+                    ChargeReason.BASIC_ONLY -> R.string.reason_basic_body
+                    ChargeReason.THERMAL -> R.string.reason_thermal_body
+                    ChargeReason.PROTECTION -> R.string.reason_protection_body
+                    ChargeReason.OTHER_CONTROL -> R.string.reason_other_body
+                    ChargeReason.CONSTANT_VOLTAGE -> R.string.reason_cv_body
+                    ChargeReason.LATE_STEP, ChargeReason.STEP -> R.string.reason_step_body
+                    ChargeReason.UNKNOWN -> R.string.reason_unknown_body
+                }
+                explanation.showText(getString(detail))
+                val confidence = when {
                     inferred -> R.string.reason_inferred
-                    reason in
-                        setOf(
-                            ChargeReason.THERMAL,
-                            ChargeReason.PROTECTION,
-                            ChargeReason.OTHER_CONTROL,
-                            ChargeReason.STEP,
-                        ) -> R.string.reason_reported
+                    reason == ChargeReason.THERMAL || reason == ChargeReason.PROTECTION ||
+                        reason == ChargeReason.OTHER_CONTROL || reason == ChargeReason.STEP ||
+                        reason == ChargeReason.LATE_STEP -> R.string.reason_reported
                     reason == ChargeReason.UNKNOWN || reason == ChargeReason.BASIC_ONLY ->
                         R.string.reason_undetermined
                     else -> R.string.reason_observed
                 }
-            addView(pill(getString(badge)), LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = dp(8) })
-            addView(label(getString(explanation), 14))
-            if (step != null) {
-                val evidence =
-                    if (step.matchesCurrentLimit) R.string.reason_step_match
-                    else R.string.reason_step_reference
-                addView(
-                    label(
-                        getString(
-                            evidence,
-                            step.index,
-                            amps(step.currentMa),
-                            amps(step.maximumMa),
-                        ),
-                        14,
-                    )
-                )
-                if (inferred) addView(label(getString(R.string.reason_step_correlation), 12))
-            }
-            if (snapshot.root && snapshot.text("status") == "Charging") {
-                val thermal = assessment.thermalRequests
-                addView(
-                    label(
-                        getString(
-                            when {
-                                !assessment.votesAvailable -> R.string.reason_thermal_unknown
-                                thermal.isEmpty() -> R.string.reason_thermal_not_reported
-                                thermal.any { it.selected } -> R.string.reason_thermal_selected
-                                else -> R.string.reason_thermal_requested
-                            }
-                        ),
-                        13,
-                    )
-                )
-                assessment.controls
-                    .filter {
-                        it.kind != ControlKind.DIRECT_MODE &&
-                            ((it.selected && it.vote.group in setOf("ICL", "FCC")) ||
-                                it in thermal ||
-                                (it.selected && it.kind == ControlKind.BATTERY_PROTECTION))
+                badge.showText(getString(confidence))
+                evidence.showText(step?.let {
+                    val message = when (it.comparison) {
+                        StepComparison.MATCH -> R.string.reason_step_match
+                        StepComparison.DIFFERENT_VALUE -> R.string.reason_step_reference
+                        StepComparison.UNSUPPORTED_SOURCE -> R.string.reason_step_source
+                        StepComparison.UNCONFIRMED -> R.string.reason_step_unconfirmed
                     }
-                    .forEach { control ->
-                        val vote = control.vote
-                        val unit =
-                            when (vote.group) {
-                                "FCC",
-                                "ICL",
-                                "TOPOFF" -> amps(vote.value)
-                                "FV",
-                                "DCFV",
-                                "IV" -> "${vote.value} mV"
-                                else -> vote.value.toString()
-                            }
-                        addView(
-                            label(
-                                getString(
-                                    R.string.reason_control,
-                                    if (control.kind == ControlKind.UNKNOWN) vote.name
-                                    else getString(controlLabel(control.kind)),
-                                    vote.group,
-                                    unit,
-                                    getString(
-                                        if (control.selected) R.string.selected
-                                        else R.string.reason_requested
-                                    ),
-                                ),
-                                13,
-                            )
-                        )
-                    }
-                addView(label(getString(R.string.reason_not_exhaustive), 12))
+                    getString(message, it.index, amps(it.currentMa), amps(it.maximumMa))
+                })
+                correlation.isVisible = inferred
+                val charging = snapshot.root && snapshot.text("status") == "Charging"
+                limitations.isVisible = charging
+                val requests = assessment.thermalRequests
+                val thermalMessage = when {
+                    !assessment.votesAvailable -> R.string.reason_thermal_unknown
+                    requests.isEmpty() -> R.string.reason_thermal_not_reported
+                    requests.any { it.selected } -> R.string.reason_thermal_selected
+                    else -> R.string.reason_thermal_requested
+                }
+                thermal.showText(if (charging) getString(thermalMessage) else null)
+                val lines = assessment.controls.filter {
+                    it.kind != ControlKind.DIRECT_MODE &&
+                        ((it.selected && (it.vote.group == "ICL" || it.vote.group == "FCC")) ||
+                            it in requests || (it.selected && it.kind == ControlKind.BATTERY_PROTECTION))
+                }
+                controls.showText(if (lines.isEmpty()) null else lines.joinToString("\n", transform = ::controlText))
             }
         }
+    }
+
+    private fun controlText(control: ControlEvidence): String {
+        val vote = control.vote
+        val value = when {
+            vote.value < 0 -> getString(R.string.unavailable)
+            vote.group == "FCC" || vote.group == "ICL" || vote.group == "TOPOFF" -> amps(vote.value)
+            vote.group == "FV" || vote.group == "DCFV" || vote.group == "IV" -> "${vote.value} mV"
+            else -> vote.value.toString()
+        }
+        return getString(
+            R.string.reason_control,
+            if (control.kind == ControlKind.UNKNOWN) vote.name else getString(controlLabel(control.kind)),
+            vote.group,
+            value,
+            getString(if (control.selected) R.string.selected else R.string.reason_requested),
+        )
     }
 
     private fun amps(milliamps: Long): String = "%.2f A".format(milliamps / 1000.0)
@@ -637,44 +709,91 @@ class MainActivity : AppCompatActivity() {
     private fun limits() {
         section(R.string.votes_title)
         note(getString(R.string.votes_note))
-        val votes = snapshot.votes()
-        if (votes.isEmpty())
-            note(getString(if (snapshot.root) R.string.no_votes else R.string.root_hint))
-        snapshot.voteResults().forEach { result ->
-            val group = result.group
-            val entries = votes.filter { it.group == group }
-            card {
-                addView(label(group, 18, true))
-                val unit =
-                    when (group) {
-                        "FCC",
-                        "ICL",
-                        "TOPOFF" -> "mA"
-                        "FV",
-                        "DCFV",
-                        "IV",
-                        "MAX_APDO_VOLT" -> "mV"
+        body.addView(liveLabel(13) {
+            if (snapshot.votes().isNotEmpty()) null
+            else getString(if (snapshot.root) R.string.no_votes else R.string.root_hint)
+        })
+        val groups = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        body.addView(groups)
+        val rows = mutableMapOf<String, Pair<View, TextView>>()
+        var lastSnapshot: Snapshot? = null
+        bindings.add {
+            if (lastSnapshot !== snapshot) {
+                lastSnapshot = snapshot
+                val grouped = snapshot.votes().groupBy { it.group }
+                val names = snapshot.voteResults().map { it.group }.toSet() + grouped.keys
+                for ((name, row) in rows) row.first.isVisible = name in names
+                for (group in names) {
+                    // 新しい投票グループが現れたときだけ表示枠を増やす。
+                    val (container, values) = rows.getOrPut(group) {
+                        val text = label("", 14)
+                        val view = card(parent = groups) {
+                            addView(label(group, 18, true))
+                            addView(text)
+                        }
+                        view to text
+                    }
+                    container.isVisible = true
+                    val unit = when (group) {
+                        "FCC", "ICL", "TOPOFF" -> " mA"
+                        "FV", "DCFV", "IV", "MAX_APDO_VOLT" -> " mV"
                         else -> ""
                     }
-                addView(label("${result.name} · ${result.value} $unit", 16, true))
-                entries.forEach { v ->
-                    addView(
-                        label(
-                            (if (v.winner) getString(R.string.selected) + " · " else "") +
-                                "${v.name}\n${v.value} $unit",
-                            14,
-                        )
-                    )
+                    val entries = grouped[group].orEmpty()
+                    values.showText(buildString {
+                        if (snapshot.selectedVote(group) == null) {
+                            snapshot.voteResults().filter { it.group == group }.forEach {
+                                append(getString(R.string.unconfirmed_result))
+                                append(" · ${it.name} · ${it.value}$unit\n")
+                            }
+                        }
+                        for (vote in entries) {
+                            if (vote.winner) append(getString(R.string.selected)).append(" · ")
+                            append("${vote.name}\n${vote.value}$unit\n")
+                        }
+                    }.trimEnd())
                 }
             }
         }
         section(R.string.reference_tables)
         note(getString(R.string.reference_note))
+        val tables = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        body.addView(tables)
+        var displayed: Catalog? = null
+        bindings.add {
+            if (catalog !== displayed) {
+                displayed = catalog
+                tables.removeAllViews()
+                referenceTables(tables)
+            }
+        }
+        if (Build.DISPLAY == "CP2A.260605.016.S948QOPU1BZI9" && Build.MODEL == "SM-S948Q")
+            note(getString(R.string.hysteresis_note))
+        section(R.string.all_temperatures)
+        metrics(
+            listOf(
+                R.string.charger_temp to { temperature("chg_temp") },
+                R.string.direct_temp to { temperature("dchg_temp") },
+                R.string.wireless_temp to { temperature("batt_wpc_temp") },
+            )
+        )
+        card {
+            listOf(
+                "siop_level", "pd_disable", "batt_current_event", "batt_misc_event",
+                "batt_swelling_control", "batt_full_capacity", "fg_full_voltage",
+                "direct_charging_ratio", "direct_charging_iin", "dc_vbus", "time_to_full_now",
+            ).forEach { key ->
+                addView(liveLabel(14) { key + "\n" + (snapshot.text(key) ?: getString(R.string.unavailable)) })
+            }
+        }
+    }
+
+    private fun referenceTables(parent: LinearLayout) {
         catalog.properties
             .filter { it.key.contains("temp_table_LRP") }
             .forEach { p ->
                 if (p.numbers()?.size !in listOf(12, 15)) return@forEach
-                card {
+                card(parent = parent) {
                     addView(label(p.key.substringAfter("temp_table_"), 17, true))
                     for (screen in listOf(false, true)) {
                         val t = LrpThresholds.from(p, screen) ?: continue
@@ -715,7 +834,7 @@ class MainActivity : AppCompatActivity() {
             val a = catalog.property("battery,$start")?.numbers() ?: continue
             val b = catalog.property("battery,$recovery")?.numbers() ?: continue
             if (a.size != b.size) continue
-            card {
+            card(parent = parent) {
                 addView(label(start, 16, true))
                 a.indices.forEach { i ->
                     addView(
@@ -725,206 +844,137 @@ class MainActivity : AppCompatActivity() {
                 addView(label(getString(R.string.array_note), 12))
             }
         }
-        if (Build.DISPLAY == "CP2A.260605.016.S948QOPU1BZI9" && Build.MODEL == "SM-S948Q")
-            note(getString(R.string.hysteresis_note))
-        section(R.string.all_temperatures)
-        metrics(
-            listOf(
-                R.string.charger_temp to temperature("chg_temp"),
-                R.string.direct_temp to temperature("dchg_temp"),
-                R.string.wireless_temp to temperature("batt_wpc_temp"),
-            )
-        )
-        card {
-            listOf(
-                    "siop_level",
-                    "pd_disable",
-                    "batt_current_event",
-                    "batt_misc_event",
-                    "batt_swelling_control",
-                    "batt_full_capacity",
-                    "fg_full_voltage",
-                    "direct_charging_ratio",
-                    "direct_charging_iin",
-                    "dc_vbus",
-                    "time_to_full_now",
-                )
-                .forEach { key ->
-                    addView(
-                        label(
-                            key + "\n" + (snapshot.text(key) ?: getString(R.string.unavailable)),
-                            14,
-                        )
-                    )
-                }
-        }
     }
 
     private fun settings() {
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(side, dp(8), side, 0)
+        }
+        content.addView(panel)
+        val box = TextInputLayout(this).apply {
+            hint = getString(R.string.settings_search)
+            boxBackgroundMode = TextInputLayout.BOX_BACKGROUND_OUTLINE
+            val radius = dp(16).toFloat()
+            setBoxCornerRadii(radius, radius, radius, radius)
+        }
+        val search = TextInputEditText(box.context).apply {
+            isSingleLine = true
+            setText(session.query)
+        }
+        box.addView(search)
+        panel.addView(box, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
         section(R.string.settings)
         note(getString(R.string.settings_note))
-        catalogError?.let(::note)
-        val refresh =
-            MaterialButton(this).apply {
-                setText(R.string.refresh_settings)
-                setOnClickListener {
-                    requestCatalog = true
-                    rootWanted = true
-                    scheduleNow()
-                }
+        val error = label(getString(R.string.catalog_error), 14).apply {
+            setTextColor(color(androidx.appcompat.R.attr.colorError))
+        }
+        body.addView(error)
+        val refresh = MaterialButton(this).apply {
+            setOnClickListener {
+                if (paused || session.catalogState == CatalogState.LOADING) return@setOnClickListener
+                session.catalogState = CatalogState.UNREQUESTED
+                session.rootWanted = true
+                scheduleNow()
+                updatePage()
             }
+        }
         body.addView(refresh)
-        if (catalog.properties.isEmpty()) {
-            note(getString(R.string.settings_empty))
-            return
+        val summary = label("", 13)
+        body.addView(summary)
+        val empty = label(getString(R.string.empty), 14)
+        body.addView(empty)
+        body.setPadding(0, 0, 0, dp(12))
+        val rows = SettingsAdapter(::label, ::dp)
+        val list = RecyclerView(this).apply {
+            layoutManager = LinearLayoutManager(this@MainActivity)
+            itemAnimator = null
+            adapter = ConcatAdapter(SettingsHeader(body), rows)
+            setPadding(0, 0, 0, dp(24))
+            clipToPadding = false
         }
-        note(
-            getString(
-                R.string.settings_count,
-                catalog.properties.size,
-                getString(if (catalog.fresh) R.string.live_values else R.string.cached_values),
-            )
-        )
-        note(DateFormat.getDateTimeInstance().format(Date(catalog.captured)))
-        val box =
-            TextInputLayout(this).apply {
-                hint = getString(R.string.settings_search)
-                boxBackgroundMode = TextInputLayout.BOX_BACKGROUND_OUTLINE
-                val r = dp(16).toFloat()
-                setBoxCornerRadii(r, r, r, r)
-            }
-        val search = TextInputEditText(box.context).apply { isSingleLine = true }.apply { isSingleLine = true }
-        box.addView(search)
-        body.addView(box, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
-        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        body.addView(list)
-        fun populate(query: String) {
-            list.removeAllViews()
-            val ja = resources.configuration.locales[0].language == "ja"
-            val items =
-                catalog.properties.filter { p ->
-                    val d = catalog.descriptions[p.key]
-                    (p.key + " " + p.display() + " " + d?.label + " " + d?.category).contains(
-                        query,
-                        true,
-                    )
-                }
-            items.forEach { p ->
-                val d = catalog.descriptions[p.key]
-                val title =
-                    if (ja) d?.label ?: p.key else p.key.substringAfter(',').replace('_', ' ')
-                val c =
-                    MaterialCardView(this).apply {
-                        radius = dp(16).toFloat()
-                        strokeWidth = 0
-                        cardElevation = 0f
-                        setCardBackgroundColor(
-                            color(com.google.android.material.R.attr.colorSurfaceContainerHigh)
-                        )
-                    }
-                val inner =
-                    LinearLayout(this).apply {
-                        orientation = LinearLayout.VERTICAL
-                        setPadding(dp(16), dp(12), dp(16), dp(12))
-                    }
-                inner.addView(label(title, 16, true))
-                inner.addView(label(p.key, 11).apply { typeface = Typeface.MONOSPACE })
-                inner.addView(
-                    label(
-                        if (p.presence) getString(R.string.present_flag) else p.display(),
-                        15,
-                        true,
-                    )
+        panel.addView(list, LinearLayout.LayoutParams(-1, 0, 1f))
+        val header = body
+        fun filter() {
+            val query = session.query.trim().lowercase()
+            val items = if (query.isEmpty()) catalog.rows else catalog.rows.filter { query in it.searchText }
+            empty.isVisible = query.isNotEmpty() && items.isEmpty()
+            header.isVisible = query.isEmpty() || items.isEmpty() || error.isVisible
+            rows.submitList(items) { list.scrollToPosition(0) }
+        }
+        search.doAfterTextChanged {
+            session.query = it?.toString().orEmpty()
+            filter()
+        }
+        var displayed: Catalog? = null
+        bindings.add {
+            val loading = !session.cacheLoaded || session.catalogState == CatalogState.LOADING ||
+                (!paused && session.rootWanted == true && session.catalogState == CatalogState.UNREQUESTED)
+            error.isVisible = session.catalogState == CatalogState.FAILED
+            refresh.isEnabled = !paused && !loading
+            refresh.showText(getString(when {
+                paused -> R.string.refresh_paused
+                loading -> R.string.catalog_loading
+                else -> R.string.refresh_settings
+            }))
+            box.isVisible = catalog.rows.isNotEmpty()
+            if (displayed !== catalog) {
+                displayed = catalog
+                summary.showText(
+                    if (catalog.rows.isEmpty()) getString(R.string.settings_empty)
+                    else getString(
+                        R.string.settings_count, catalog.rows.size,
+                        getString(if (catalog.fresh) R.string.live_values else R.string.cached_values),
+                    ) + "\n" + DateFormat.getDateTimeInstance().format(Date(catalog.captured))
                 )
-                if (ja && d != null)
-                    inner.addView(
-                        label(d.unit + if (d.note.isNotEmpty()) "\n" + d.note else "", 12)
-                    )
-                c.addView(inner)
-                c.setOnClickListener {
-                    MaterialAlertDialogBuilder(this)
-                        .setTitle(p.key)
-                        .setMessage(getString(R.string.raw_bytes) + "\n" + p.hex())
-                        .setPositiveButton(R.string.close, null)
-                        .show()
-                        .findViewById<android.widget.TextView>(android.R.id.message)
-                        ?.apply {
-                            setLineSpacing(4 * resources.displayMetrics.density, 1f)
-                            setTextIsSelectable(true)
-                        }
-                }
-                list.addView(c, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+                filter()
             }
-            if (items.isEmpty()) list.addView(label(getString(R.string.empty), 14))
+            header.isVisible = session.query.isBlank() || empty.isVisible || error.isVisible
         }
-        search.addTextChangedListener(
-            object : TextWatcher {
-                override fun beforeTextChanged(
-                    s: CharSequence?,
-                    start: Int,
-                    count: Int,
-                    after: Int,
-                ) {}
-
-                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                    populate(s?.toString().orEmpty())
-                }
-
-                override fun afterTextChanged(s: Editable?) {}
-            }
-        )
-        populate("")
     }
 
     private fun history() {
         section(R.string.history)
         note(getString(R.string.history_note))
-        body.addView(
-            MaterialButton(this).apply {
-                setText(R.string.export)
-                setOnClickListener {
-                    export.launch("galaxy-charge-${System.currentTimeMillis()}.json")
+        val button = MaterialButton(this).apply {
+            setText(R.string.export)
+            setOnClickListener {
+                exports.prepare(HistoryExport(samples, catalog))
+            }
+        }
+        body.addView(button)
+        exportButton = button
+        val empty = label(getString(R.string.history_empty), 13)
+        body.addView(empty)
+        val charts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        body.addView(charts)
+        val plots = listOf(false, true).map { temperature ->
+            val plot = HistoryPlot(this, samples, temperature)
+            card(parent = charts) {
+                addView(label(getString(if (temperature) R.string.temp_history else R.string.battery_power), 17, true))
+                addView(plot, LinearLayout.LayoutParams(-1, dp(180)))
+                if (temperature) {
+                    addView(label(getString(R.string.battery_temp) + " / " + getString(R.string.lrp_temp), 12))
                 }
             }
-        )
-        if (samples.size < 2) {
-            note(getString(R.string.history_empty))
-            return
+            plot
         }
-        for (temp in listOf(false, true)) {
-            card {
-                addView(
-                    label(
-                        getString(if (temp) R.string.temp_history else R.string.battery_power),
-                        17,
-                        true,
-                    )
-                )
-                addView(
-                    HistoryPlot(this@MainActivity, samples.toList(), temp),
-                    LinearLayout.LayoutParams(-1, dp(180)),
-                )
-                if (temp)
-                    addView(
-                        label(
-                            getString(R.string.battery_temp) + " / " + getString(R.string.lrp_temp),
-                            12,
-                        )
-                    )
-            }
-        }
-        card {
-            samples.takeLast(12).reversed().forEach { s ->
-                addView(
-                    label(
-                        DateFormat.getTimeInstance(DateFormat.MEDIUM).format(Date(s.time)) +
-                            "   " +
-                            (s.batteryWatts()?.let { "%.2f W".format(it) } ?: "—") +
-                            "   LRP " +
-                            (s.temperature("lrp")?.let(::celsius) ?: "—"),
-                        13,
-                    )
-                )
+        val recent = label("", 13)
+        card(parent = charts) { addView(recent) }
+        val clock = DateFormat.getTimeInstance(DateFormat.MEDIUM)
+        var last: HistorySample? = null
+        bindings.add {
+            updateExportButton()
+            empty.isVisible = samples.size < 2
+            charts.isVisible = samples.size >= 2
+            if (last !== samples.lastOrNull()) {
+                last = samples.lastOrNull()
+                plots.forEach { it.samplesChanged() }
+                recent.showText(samples.takeLast(12).asReversed().joinToString("\n") { sample ->
+                    clock.format(Date(sample.snapshot.time)) + "   " +
+                        (sample.watts?.let { "%.2f W".format(it) } ?: "—") +
+                        "   LRP " + (sample.lrpTemperature?.let(::celsius) ?: "—")
+                })
             }
         }
     }
@@ -993,73 +1043,18 @@ class MainActivity : AppCompatActivity() {
         )
         section(R.string.raw_fields)
         card {
-            snapshot.fields
-                .filterKeys { it != "voter_status" }
-                .forEach { (k, v) -> addView(label("$k\n$v", 12)) }
+            val keys = listOf("clock", "android_plugged") + ReadCommands.fields
+            keys.filter { it != "voter_status" }.forEach { key ->
+                addView(liveLabel(12) { snapshot.fields[key]?.let { "$key\n$it" } })
+            }
         }
     }
 
     private fun showLicenses() = LicenseDocuments.show(this)
 
-    private fun exportJson(): String {
-        fun encode(s: Snapshot): JSONObject {
-            val assessment = ChargeAssessment.from(s, catalog.properties)
-            val controls = JSONArray()
-            assessment.controls.forEach {
-                controls.put(
-                    JSONObject()
-                        .put("kind", it.kind.name)
-                        .put("group", it.vote.group)
-                        .put("name", it.vote.name)
-                        .put("value", it.vote.value)
-                        .put("selected", it.selected)
-                )
-            }
-            val diagnosis =
-                JSONObject()
-                    .put("reason", assessment.reason.name)
-                    .put("votesAvailable", assessment.votesAvailable)
-                    .put("controls", controls)
-            assessment.step?.let {
-                diagnosis.put(
-                    "step",
-                    JSONObject()
-                        .put("index", it.index)
-                        .put("count", it.count)
-                        .put("currentMa", it.currentMa)
-                        .put("maximumMa", it.maximumMa)
-                        .put("matchesCurrentLimit", it.matchesCurrentLimit)
-                        .put("inferredFromCable", it.inferredFromCable),
-                )
-            }
-            return JSONObject()
-                .put("time", s.time)
-                .put("root", s.root)
-                .put("fields", JSONObject(s.fields))
-                .put("batteryNetWatts", s.batteryWatts() ?: JSONObject.NULL)
-                .put("assessment", diagnosis)
-        }
-        val history = JSONArray()
-        samples.forEach { history.put(encode(it)) }
-        val properties = JSONArray()
-        catalog.properties.forEach {
-            properties.put(JSONObject().put("key", it.key).put("bytesHex", it.hex()))
-        }
-        return JSONObject()
-            .put("schema", 1)
-            .put("model", Build.MODEL)
-            .put("firmware", Build.FINGERPRINT)
-            .put("powerMeaning", "Net battery-side power, not USB input power")
-            .put("latest", encode(snapshot))
-            .put("history", history)
-            .put("settingsCaptured", catalog.captured)
-            .put("settings", properties)
-            .toString(2)
-    }
-
     private fun color(attr: Int) = MaterialColors.getColor(this, attr, "MainActivity")
 
-    /** Page heading: TitleLarge with generous top air; marked as an a11y heading. */
+    /** アクセシビリティ用の見出し属性を付ける。 */
     private fun section(id: Int) {
         body.addView(
             label(getString(id), 22, true).apply {
@@ -1083,13 +1078,11 @@ class MainActivity : AppCompatActivity() {
         )
     }
 
-    /** Tinted strip with an accent edge for guidance/error messages on Overview. */
-    private fun callout(text: String, error: Boolean = false) {
-        val accent =
-            color(
-                if (error) androidx.appcompat.R.attr.colorError
-                else com.google.android.material.R.attr.colorTertiary
-            )
+    /** 取得エラーがあるときだけ概要の上部に表示する。 */
+    private fun errorCallout() {
+        val accent = color(androidx.appcompat.R.attr.colorError)
+        val message = label("", 14)
+        bindings.add { message.showText(readError()?.let { getString(it) }) }
         val c =
             MaterialCardView(this).apply {
                 radius = dp(16).toFloat()
@@ -1098,8 +1091,9 @@ class MainActivity : AppCompatActivity() {
                 strokeColor = accent
                 setCardBackgroundColor(color(com.google.android.material.R.attr.colorSurfaceContainerLow))
             }
+        bindings.add { c.isVisible = message.isVisible }
         c.addView(
-            label(text, 14).apply {
+            message.apply {
                 setTextColor(color(com.google.android.material.R.attr.colorOnSurface))
                 setLineSpacing(dp(2).toFloat(), 1f)
                 setPadding(dp(16), dp(12), dp(16), dp(12))
@@ -1108,7 +1102,7 @@ class MainActivity : AppCompatActivity() {
         body.addView(c, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
     }
 
-    /** Small primary label used as the first line of a card. */
+    /** カード冒頭の小見出し。 */
     private fun eyebrow(text: String) =
         label(text, 13, true).apply {
             letterSpacing = 0.04f
@@ -1130,17 +1124,23 @@ class MainActivity : AppCompatActivity() {
             setPadding(dp(10), dp(4), dp(10), dp(4))
         }
 
-    private fun divider(box: LinearLayout) {
+    private fun divider(box: LinearLayout): View {
+        val separator = com.google.android.material.divider.MaterialDivider(this)
         box.addView(
-            com.google.android.material.divider.MaterialDivider(this),
+            separator,
             LinearLayout.LayoutParams(-1, -2).apply {
                 topMargin = dp(8)
                 bottomMargin = dp(8)
             },
         )
+        return separator
     }
 
-    private fun card(hero: Boolean = false, block: LinearLayout.() -> Unit) {
+    private fun card(
+        hero: Boolean = false,
+        parent: LinearLayout = body,
+        block: LinearLayout.() -> Unit,
+    ): MaterialCardView {
         val c =
             MaterialCardView(this).apply {
                 radius = dp(22).toFloat()
@@ -1156,10 +1156,11 @@ class MainActivity : AppCompatActivity() {
             }
         box.block()
         c.addView(box)
-        body.addView(c, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
+        parent.addView(c, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
+        return c
     }
 
-    private fun metrics(entries: List<Pair<Int, String>>) {
+    private fun metrics(entries: List<Pair<Int, () -> String>>) {
         val columns =
             if (
                 resources.configuration.fontScale > 1.3 ||
@@ -1194,7 +1195,7 @@ class MainActivity : AppCompatActivity() {
                     }
                 )
                 box.addView(
-                    label(value, 23, true).apply {
+                    liveLabel(23, true, value).apply {
                         androidx.core.widget.TextViewCompat.setTextAppearance(
                             this,
                             com.google.android.material.R.style.TextAppearance_Material3_TitleLarge,
@@ -1216,9 +1217,15 @@ class MainActivity : AppCompatActivity() {
         body.addView(View(this), LinearLayout.LayoutParams(-1, dp(4)))
     }
 
-    /** Key/value row: label left, value right; stacks vertically for large text. */
-    private fun pair(box: LinearLayout, id: Int, value: String?, divided: Boolean = false) {
-        if (divided) divider(box)
+    /** 大きな文字では項目名と値を縦に並べる。 */
+    private fun pair(
+        box: LinearLayout,
+        id: Int,
+        divided: Boolean = false,
+        rootOnly: Boolean = false,
+        value: () -> String?,
+    ) {
+        val separator = if (divided) divider(box) else null
         val stacked = resources.configuration.fontScale > 1.3
         val row =
             LinearLayout(this).apply {
@@ -1231,7 +1238,7 @@ class MainActivity : AppCompatActivity() {
                 setTextColor(color(com.google.android.material.R.attr.colorOnSurfaceVariant))
             }
         val v =
-            label(value ?: getString(R.string.unavailable), 14, true).apply {
+            liveLabel(14, true) { value() ?: getString(R.string.unavailable) }.apply {
                 fontFeatureSettings = "tnum"
                 if (!stacked) gravity = Gravity.END
             }
@@ -1243,12 +1250,16 @@ class MainActivity : AppCompatActivity() {
             row.addView(v, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(12) })
         }
         box.addView(row, LinearLayout.LayoutParams(-1, -2))
+        if (rootOnly) bindings.add {
+            row.isVisible = snapshot.root
+            separator?.isVisible = snapshot.root
+        }
     }
 
     private fun label(text: String, size: Int, bold: Boolean = false): MaterialTextView =
         MaterialTextView(this).apply {
             this.text = text
-            // Map legacy sizes to Material 3 type roles (sp-based, scales with large text).
+            // 文字サイズをMaterial 3の役割に対応付け、端末の文字倍率を反映する。
             val role =
                 when {
                     size >= 40 -> com.google.android.material.R.style.TextAppearance_Material3_DisplayMedium

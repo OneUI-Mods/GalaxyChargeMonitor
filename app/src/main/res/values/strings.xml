@@ -41,7 +41,7 @@
     <string name="polling">Sampling interval (while charging)</string>
     <string name="poll_note">Visible app only. Sampling stops in the background; idle battery sampling uses at least 10 seconds. No wake lock or background service.</string>
     <string name="votes_title">Active control votes</string>
-    <string name="votes_note">Only enabled votes are listed. “Selected” identifies the driver’s reported winning vote. Current/voltage limits are settings, not measurements. No active entries is not proof that every hardware limit is clear.</string>
+    <string name="votes_note">“Selected” requires a nonnegative result matching the enabled request by group, source and value. Limits are settings. Missing votes cannot rule out hardware limits.</string>
     <string name="selected">Selected</string>
     <string name="no_votes">No enabled votes reported</string>
     <string name="reference_tables">Temperature tables for comparison</string>
@@ -62,7 +62,7 @@
     <string name="live_values">Device values</string>
     <string name="cached_values">Cached device values</string>
     <string name="refresh_settings">Read settings again</string>
-    <string name="catalog_error">Charging settings are unavailable on this device.</string>
+    <string name="catalog_error">Could not read charging settings. Previously captured values are kept if available.</string>
     <string name="history_note">Up to 360 samples held in memory for this app session. Gaps are not filled. Export explicitly to keep the data.</string>
     <string name="export">Export JSON</string>
     <string name="exported">Exported</string>
@@ -112,7 +112,7 @@
     <string name="reason_thermal_unknown">Temperature controls: vote data unavailable</string>
     <string name="reason_thermal_not_reported">Temperature controls: no enabled request reported</string>
     <string name="reason_thermal_selected">Temperature controls: selected request reported</string>
-    <string name="reason_thermal_requested">Temperature controls: a request is enabled, but another selection is reported</string>
+    <string name="reason_thermal_requested">Temperature control requested. Selection could not be confirmed.</string>
     <string name="reason_control">%1$s · %2$s %3$s · %4$s</string>
     <string name="reason_requested">Enabled request</string>
     <string name="reason_not_exhaustive">This identifies reported controls, not every hardware limit or the active 45 W / 60 W profile.</string>
@@ -129,4 +129,13 @@
     <string name="control_aging">Battery aging adjustment</string>
     <string name="control_direct">Direct-charging mode</string>
     <string name="control_unknown">Other reported control</string>
+    <string name="basic_read_error">Android battery information could not be read. Any displayed values are from the last successful sample.</string>
+    <string name="both_read_error">Root and Android battery reads failed. Any displayed values are from the last successful sample.</string>
+    <string name="power_source_error">Root readings are available. Android could not report the power source.</string>
+    <string name="no_reading">No new reading</string>
+    <string name="reason_step_source">Step %1$d and the reported limit both equal %2$s (maximum %3$s). The selected source does not establish a link to step charging.</string>
+    <string name="reason_step_unconfirmed">Step %1$d is set to %2$s (maximum %3$s). The reported limit could not be verified against an enabled request.</string>
+    <string name="catalog_loading">Reading charging settings…</string>
+    <string name="refresh_paused">Resume monitoring to read settings again</string>
+    <string name="unconfirmed_result">Unconfirmed result</string>
 </resources>

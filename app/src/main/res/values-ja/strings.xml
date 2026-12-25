@@ -41,7 +41,7 @@
     <string name="polling">取得間隔（充電中）</string>
     <string name="poll_note">アプリ表示中だけ監視します。バックグラウンドでは停止し、非充電中は10秒以上の間隔に抑えます。WakeLockや常駐サービスは使いません。</string>
     <string name="votes_title">有効な制御の投票</string>
-    <string name="votes_note">有効な投票だけを表示します。「採用」はドライバーが報告した選択結果です。電流・電圧の上限は設定値であり実測値ではありません。表示が空でも、すべてのハードウェア制限が解除されているとは限りません。</string>
+    <string name="votes_note">有効な投票とグループ・採用元・値が一致し、値が非負の場合だけ「採用」と表示します。上限は設定値です。投票がなくてもハードウェアの制限が解除されているとは限りません。</string>
     <string name="selected">採用</string>
     <string name="no_votes">有効な投票の報告なし</string>
     <string name="reference_tables">温度設定の比較</string>
@@ -62,7 +62,7 @@
     <string name="live_values">今回の実機取得値</string>
     <string name="cached_values">保存した実機取得値</string>
     <string name="refresh_settings">設定表を再取得</string>
-    <string name="catalog_error">この端末の充電設定表を取得できません。</string>
+    <string name="catalog_error">設定表を取得できませんでした。以前の値があれば引き続き表示します。</string>
     <string name="history_note">このアプリのセッション中、最大360点をメモリに保持します。停止中の値は補間しません。残す場合は明示的に書き出してください。</string>
     <string name="export">JSONを書き出す</string>
     <string name="exported">書き出しました</string>
@@ -112,7 +112,7 @@
     <string name="reason_thermal_unknown">温度関連の制御：投票データを取得できません</string>
     <string name="reason_thermal_not_reported">温度関連の制御：有効な投票の報告なし</string>
     <string name="reason_thermal_selected">温度関連の制御：採用された投票あり</string>
-    <string name="reason_thermal_requested">温度関連の制御：要求は有効ですが、採用報告は別の制御です</string>
+    <string name="reason_thermal_requested">温度関連の制御は要求されていますが、採用は確認できません。</string>
     <string name="reason_control">%1$s・%2$s %3$s・%4$s</string>
     <string name="reason_requested">要求あり</string>
     <string name="reason_not_exhaustive">確認できた制御の説明です。全ハードウェア制限の検出や、45W／60Wの有効方式の判定ではありません。</string>
@@ -129,4 +129,13 @@
     <string name="control_aging">電池の経年補正</string>
     <string name="control_direct">直接充電モード</string>
     <string name="control_unknown">その他の報告された制御</string>
+    <string name="basic_read_error">Androidの電池情報を取得できませんでした。前回の測定値があれば表示します。</string>
+    <string name="both_read_error">RootとAndroidの両方で電池情報を取得できませんでした。前回の測定値があれば表示します。</string>
+    <string name="power_source_error">Rootの測定値を表示しています。Androidから給電元を取得できませんでした。</string>
+    <string name="no_reading">新しい測定値なし</string>
+    <string name="reason_step_source">段階%1$dの設定と報告された上限はともに%2$sです（段階表の最大%3$s）。この採用元からは段階充電との関連を特定できません。</string>
+    <string name="reason_step_unconfirmed">段階%1$dの設定は%2$s（段階表の最大%3$s）です。上限の報告と有効な投票の整合性を確認できません。</string>
+    <string name="catalog_loading">設定表を取得中…</string>
+    <string name="refresh_paused">監視を再開すると再取得できます</string>
+    <string name="unconfirmed_result">採用未確認</string>
 </resources>
