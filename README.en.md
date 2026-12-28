@@ -1,6 +1,6 @@
 # Galaxy Charge Monitor
 
-[日本語](README.md) · [English](README.en.md)
+[日本語](README.md) · [English](README.en.md) · [한국어](docs/README.ko.md) · [简体中文](docs/README.zh-CN.md) · [繁體中文](docs/README.zh-TW.md) · [Русский](docs/README.ru.md) · [Português (Brasil)](docs/README.pt-BR.md) · [Bahasa Indonesia](docs/README.id.md) · [Türkçe](docs/README.tr.md) · [Español](docs/README.es.md)
 
 Galaxy Charge Monitor is a read-only app that shows your Galaxy’s charging status and which controls are limiting charging speed. It cannot change charging settings or thermal protection.
 
@@ -25,9 +25,24 @@ Available readings and how much the app can interpret depend on the Galaxy model
 
 ## Appearance and licenses
 
-The app supports Japanese and English and offers Material 3 light and dark themes. On supported devices, use **Material You** on the **Info** tab to turn wallpaper-based dynamic colors on or off. Dynamic colors are on by default. The app uses its standard blue theme when they’re off or unavailable.
+The app offers Material 3 light and dark themes. On supported devices, use **Material You** on the **Info** tab to turn wallpaper-based dynamic colors on or off. Dynamic colors are on by default. The app uses its standard blue theme when they’re off or unavailable.
 
 Open **Open-source licenses** on the **Info** tab to view licenses for the app and its dependencies in the same full-screen interface. You can search the list and copy the text of an open license.
+
+## Supported languages
+
+The app supports all 10 languages below. On Android 13 and later, you can also set the app language independently of the system language via Android’s per-app language settings (**Settings → Apps → Galaxy Charge Monitor → Language**).
+
+- English (`en`)
+- Japanese (`ja`)
+- Korean (`ko`)
+- Simplified Chinese (`zh-CN`)
+- Traditional Chinese (`zh-TW`)
+- Russian (`ru`)
+- Portuguese (Brazil) (`pt-BR`)
+- Indonesian (`id`)
+- Turkish (`tr`)
+- Spanish (`es`)
 
 ## Interpreting values
 
@@ -43,8 +58,10 @@ The app has no network permission. When you tap **Export JSON**, the app saves t
 
 ## Release APK and development guides
 
-The release APK stays small by using R8 to shrink code and resources and including only the English (`en`) and Japanese (`ja`) locales.
+The release APK stays small by using R8 to shrink code and resources, compressing DEX files, excluding unnecessary metadata, including only the 10 supported locales, and applying V2/V3 signing.
 
-For building, verification, and signing, see the [developer guide](docs/DEVELOPMENT.md) and [build environment](docs/build-environment.md).
+For building, verification, and signing, see the [developer guide](docs/DEVELOPMENT.md) and [build environment](docs/build-environment.md). Report issues through [Issues](https://github.com/OneUI-Mods/GalaxyChargeMonitor/issues).
 
 The app is available under the [MIT License](LICENSE). It is not an official Samsung app.
+
+[OneUI Mods app catalog](https://github.com/OneUI-Mods)

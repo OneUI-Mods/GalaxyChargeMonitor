@@ -1,6 +1,6 @@
 # Galaxy Charge Monitor
 
-[日本語](README.md) · [English](README.en.md)
+[日本語](README.md) · [English](README.en.md) · [한국어](docs/README.ko.md) · [简体中文](docs/README.zh-CN.md) · [繁體中文](docs/README.zh-TW.md) · [Русский](docs/README.ru.md) · [Português (Brasil)](docs/README.pt-BR.md) · [Bahasa Indonesia](docs/README.id.md) · [Türkçe](docs/README.tr.md) · [Español](docs/README.es.md)
 
 Galaxy の充電状態と、充電速度を制限している制御を確認できる読み取り専用アプリです。充電設定や温度保護を変更する機能はありません。
 
@@ -8,7 +8,7 @@ Galaxy の充電状態と、充電速度を制限している制御を確認で�
 
 Android 15（API 35）以降が必要です（`minSdk = 35`、`targetSdk = 37`）。
 
-1. [OneUI Mods Manager](https://github.com/OneUI-Mods/OneUIModsManager) または [Releases](https://github.com/OneUI-Mods/GalaxyChargeMonitor/releases) から署名済みの release APK をインストールします。
+1. [OneUI Mods Manager](https://github.com/OneUI-Mods/OneUIModsManager) または [Releases](https://github.com/OneUI-Mods/GalaxyChargeMonitor/releases) から署名済みのリリース APK をインストールします。
 2. アプリを開くと、Root なしでも Android が提供する基本的な電池情報を確認できます。
 3. 詳細な温度・制御・設定表を確認するには、**「Rootで接続」** をタップし、Root 管理アプリで許可します。Xposed・Vector への登録や再起動は不要です。
 
@@ -25,9 +25,24 @@ Android 15（API 35）以降が必要です（`minSdk = 35`、`targetSdk = 37`�
 
 ## 外観とライセンス
 
-表示言語は日本語と英語で、Material 3 のライトテーマとダークテーマに対応しています。対応端末では「情報」タブの **Material You** で、壁紙に連動するダイナミックカラーをオン・オフできます。初期設定はオンで、オフ時や非対応端末では標準のブルーテーマを使います。
+Material 3 のライトテーマとダークテーマに対応しています。対応端末では「情報」タブの **Material You** で、壁紙に連動するダイナミックカラーをオン・オフできます。初期設定はオンで、オフ時や非対応端末では標準のブルーテーマを使います。
 
 「情報」タブの **「オープンソースライセンス」** から、アプリ本体と依存ライブラリのライセンスを共通の全画面表示で確認できます。一覧を検索し、開いたライセンスの本文をコピーできます。
+
+## 対応言語
+
+アプリは以下の全 10 言語に対応しています。Android 13 以降の OS 標準「アプリの言語」設定（設定 → アプリ → Galaxy Charge Monitor → 言語）から、端末の言語とは別にアプリ単体の表示言語を切り替えられます。
+
+- 英語（`en`）
+- 日本語（`ja`）
+- 韓国語（`ko`）
+- 簡体字中国語（`zh-CN`）
+- 繁体字中国語（`zh-TW`）
+- ロシア語（`ru`）
+- ポルトガル語（ブラジル）（`pt-BR`）
+- インドネシア語（`id`）
+- トルコ語（`tr`）
+- スペイン語（`es`）
 
 ## 値の意味
 
@@ -43,8 +58,10 @@ Android 15（API 35）以降が必要です（`minSdk = 35`、`targetSdk = 37`�
 
 ## リリース APK と開発資料
 
-リリース APK は、R8 でコードとリソースを圧縮し、収録ロケールを英語（`en`）と日本語（`ja`）に絞ってサイズを抑えています。
+リリース APK は、R8 でコードとリソースを圧縮し、DEX 圧縮と不要メタデータ除外、対応 10 ロケールへの絞り込み、および V2/V3 署名を行って軽量化しています。
 
-ビルド・検証・署名については[開発者向けガイド](docs/DEVELOPMENT.md)と[ビルド環境](docs/build-environment.md)を参照してください。
+ビルド・検証・署名については[開発者向けガイド](docs/DEVELOPMENT.md)と[ビルド環境](docs/build-environment.md)を参照してください。不具合は [Issues](https://github.com/OneUI-Mods/GalaxyChargeMonitor/issues) に報告してください。
 
 本アプリは [MIT ライセンス](LICENSE) で公開しています。Samsung の公式アプリではありません。
+
+[OneUI Mods のアプリ一覧](https://github.com/OneUI-Mods)
