@@ -9,12 +9,12 @@ android {
         applicationId 'dev.ryuya.galaxycharge'
         minSdk 35
         targetSdk 37
-        versionCode 19
-        versionName '0.1.18'
+        versionCode 20
+        versionName '0.1.19'
     }
     androidResources {
-        // 対応ロケール（英語・日本語）のみを APK に収録する
-        localeFilters += ['en', 'ja']
+        // 英語・日本語・韓国語・中国語（簡体字）のみを APK に収録する
+        localeFilters += ['en', 'ja', 'ko', 'zh-rCN']
     }
     dependenciesInfo {
         includeInApk = false

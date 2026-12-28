@@ -25,7 +25,7 @@ internal class SettingRow(property: Property, description: SettingDescription?) 
     val details = description?.let { if (it.note.isBlank()) it.unit else it.unit + "\n" + it.note }
     val searchText = listOfNotNull(
         key, englishTitle, japaneseTitle, display, description?.category, description?.note,
-        description?.unit, if (presence) "Presence flag 存在フラグ" else null,
+        description?.unit, if (presence) "Presence flag 存在フラグ 存在标志 존재 플래그" else null,
     ).joinToString(" ").lowercase()
 }
 
