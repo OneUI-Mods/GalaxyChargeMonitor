@@ -65,3 +65,9 @@ For building, verification, and signing, see the [developer guide](docs/DEVELOPM
 The app is available under the [MIT License](LICENSE). It is not an official Samsung app.
 
 [OneUI Mods app catalog](https://github.com/OneUI-Mods)
+
+## Support development
+
+If this project helps you, consider supporting my work on [GitHub Sponsors](https://github.com/sponsors/ryuya0124).
+
+[![Support development](https://img.shields.io/badge/Sponsor-EA4AAA?style=for-the-badge&logo=githubsponsors&logoColor=white)](https://github.com/sponsors/ryuya0124)
