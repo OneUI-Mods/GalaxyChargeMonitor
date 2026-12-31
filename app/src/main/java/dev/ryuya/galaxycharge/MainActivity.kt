@@ -358,9 +358,9 @@ class MainActivity : AppCompatActivity() {
         val previous = snapshot
         val currentCatalog = catalog
         executor.execute {
-            val read = readBattery(previous, if (useRoot) source::snapshot else null, ::basic) {
-                it.withPowerSource(batteryBroadcast())
-            }
+            val read = readBattery(
+                previous, if (useRoot) source::snapshot else null, { androidBattery() }, ::androidBattery,
+            )
             val updated = if (readCatalog && !read.rootFailed) {
                 runCatching { catalogStore.replace(source.catalog()) }.getOrNull()
             } else null
@@ -392,7 +392,7 @@ class MainActivity : AppCompatActivity() {
                     pollAgain = false
                     scheduleNow()
                 } else {
-                    val delay = if (snapshot.text("status") == "Charging") interval else maxOf(interval, 10)
+                    val delay = if (snapshot.status == "Charging") interval else maxOf(interval, 10)
                     main.postDelayed(poll, delay * 1000L)
                 }
             }
@@ -402,13 +402,7 @@ class MainActivity : AppCompatActivity() {
     private fun batteryBroadcast(): Intent? =
         registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
 
-    private fun Snapshot.withPowerSource(battery: Intent?): Snapshot {
-        val plugged = battery?.getIntExtra(BatteryManager.EXTRA_PLUGGED, -1)
-        return if (plugged == null || plugged < 0) this
-        else copy(fields = fields + ("android_plugged" to plugged.toString()))
-    }
-
-    private fun basic(): Snapshot {
+    private fun androidBattery(root: Snapshot? = null): Snapshot {
         val intent = batteryBroadcast()
         val batteryPresent = intent?.getBooleanExtra(BatteryManager.EXTRA_PRESENT, true) != false
         val values = buildMap {
@@ -431,13 +425,18 @@ class MainActivity : AppCompatActivity() {
                     }
                     put("status", status)
                 }
-                getSystemService(BatteryManager::class.java)
-                    ?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW)
-                    ?.takeIf { it != Int.MIN_VALUE }?.let { put("current_now", it.toString()) }
+                if (root?.explicitCurrentMicroamps == null) {
+                    runCatching {
+                        getSystemService(BatteryManager::class.java)
+                            ?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW)
+                    }.getOrNull()?.takeIf { it != Int.MIN_VALUE }?.let { put("current_now", it.toString()) }
+                }
             }
+            check(root != null || isNotEmpty()) { "Battery information unavailable" }
+            intent?.getIntExtra(BatteryManager.EXTRA_PLUGGED, -1)
+                ?.takeIf { it >= 0 }?.let { put("android_plugged", it.toString()) }
         }
-        check(values.isNotEmpty()) { "Battery information unavailable" }
-        return Snapshot(System.currentTimeMillis(), values, false).withPowerSource(intent)
+        return root?.withAndroidFields(values) ?: Snapshot(System.currentTimeMillis(), values, false)
     }
 
     private fun powerSourceLabel(): String? {
@@ -552,17 +551,19 @@ class MainActivity : AppCompatActivity() {
         assessmentCard()
         metrics(
             listOf(
-                R.string.battery_level to { number("capacity", 1.0, "%") },
-                R.string.voltage to { number("voltage_now", 1e6, "V") },
-                R.string.battery_current to { number("current_now", 1e6, "A") },
+                R.string.battery_level to { number(snapshot.capacityPercent, 1.0, "%") },
+                R.string.voltage to { number(snapshot.voltageMicrovolts, 1e6, "V") },
+                R.string.battery_current to { number(snapshot.currentMicroamps, 1e6, "A") },
                 R.string.lrp_temp to { temperature("lrp") },
                 R.string.battery_temp to { temperature("temp") },
                 R.string.usb_temp to { temperature("usb_temp") },
             )
         )
         card {
-            pair(this, R.string.charging_state) { snapshot.text("status") }
-            pair(this, R.string.charging_method, true, rootOnly = true) { snapshot.text("charging_type") }
+            pair(this, R.string.charging_state) { snapshot.status }
+            pair(this, R.string.charging_method, true, rootOnly = true) {
+                snapshot.text("charging_type") ?: snapshot.text("chg_type")
+            }
             pair(this, R.string.direct_state, true) { snapshot.text("direct_charging_chg_status") }
             pair(this, R.string.direct_step, true) {
                 snapshot.text("direct_charging_step")?.let {
@@ -650,7 +651,7 @@ class MainActivity : AppCompatActivity() {
                     getString(message, it.index, amps(it.currentMa), amps(it.maximumMa))
                 })
                 correlation.isVisible = inferred
-                val charging = snapshot.root && snapshot.text("status") == "Charging"
+                val charging = snapshot.root && snapshot.status == "Charging"
                 limitations.isVisible = charging
                 val requests = assessment.thermalRequests
                 val thermalMessage = when {
@@ -675,7 +676,8 @@ class MainActivity : AppCompatActivity() {
         val value = when {
             vote.value < 0 -> getString(R.string.unavailable)
             vote.group == "FCC" || vote.group == "ICL" || vote.group == "TOPOFF" -> amps(vote.value)
-            vote.group == "FV" || vote.group == "DCFV" || vote.group == "IV" -> "${vote.value} mV"
+            vote.group == "FV" || vote.group == "DCFV" || vote.group == "IV" || vote.group == "VLIM" ->
+                "${vote.value} mV"
             else -> vote.value.toString()
         }
         return getString(
@@ -736,7 +738,7 @@ class MainActivity : AppCompatActivity() {
                     container.isVisible = true
                     val unit = when (group) {
                         "FCC", "ICL", "TOPOFF" -> " mA"
-                        "FV", "DCFV", "IV", "MAX_APDO_VOLT" -> " mV"
+                        "FV", "DCFV", "IV", "VLIM", "MAX_APDO_VOLT" -> " mV"
                         else -> ""
                     }
                     val entries = grouped[group].orEmpty()
@@ -767,8 +769,6 @@ class MainActivity : AppCompatActivity() {
                 referenceTables(tables)
             }
         }
-        if (Build.DISPLAY == "CP2A.260605.016.S948QOPU1BZI9" && Build.MODEL == "SM-S948Q")
-            note(getString(R.string.hysteresis_note))
         section(R.string.all_temperatures)
         metrics(
             listOf(
@@ -789,33 +789,24 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun referenceTables(parent: LinearLayout) {
-        catalog.properties
-            .filter { it.key.contains("temp_table_LRP") }
-            .forEach { p ->
-                if (p.numbers()?.size !in listOf(12, 15)) return@forEach
-                card(parent = parent) {
-                    addView(label(p.key.substringAfter("temp_table_"), 17, true))
-                    for (screen in listOf(false, true)) {
-                        val t = LrpThresholds.from(p, screen) ?: continue
-                        addView(
-                            label(
-                                getString(
-                                    R.string.lrp_line,
-                                    getString(
-                                        if (screen) R.string.screen_on else R.string.screen_off
-                                    ),
-                                    celsius(t.first),
-                                    celsius(t.firstRecovery),
-                                    celsius(t.second),
-                                    celsius(t.secondRecovery),
-                                    t.reset?.let(::celsius) ?: "—",
-                                ),
-                                14,
-                            )
-                        )
-                    }
+        for (property in catalog.properties) {
+            val off = LrpThresholds.from(property, false) ?: continue
+            val on = LrpThresholds.from(property, true) ?: continue
+            card(parent = parent) {
+                addView(label(property.key.removePrefix("battery,").replace("temp_table_", ""), 17, true))
+                for ((screen, thresholds) in listOf(R.string.screen_off to off, R.string.screen_on to on)) {
+                    addView(label(getString(
+                        R.string.lrp_line,
+                        getString(screen),
+                        celsius(thresholds.first),
+                        celsius(thresholds.firstRecovery),
+                        celsius(thresholds.second),
+                        celsius(thresholds.secondRecovery),
+                        thresholds.reset?.let(::celsius) ?: "—",
+                    ), 14))
                 }
             }
+        }
         val pairs =
             listOf(
                 "chg_high_temp" to "chg_high_temp_recovery",
@@ -831,19 +822,20 @@ class MainActivity : AppCompatActivity() {
                 "tx_low_threshold" to "tx_low_recovery",
             )
         for ((start, recovery) in pairs) {
-            val a = catalog.property("battery,$start")?.numbers() ?: continue
-            val b = catalog.property("battery,$recovery")?.numbers() ?: continue
+            val a = catalog.property("battery,$start")?.temperaturesCelsius() ?: continue
+            val b = catalog.property("battery,$recovery")?.temperaturesCelsius() ?: continue
             if (a.size != b.size) continue
             card(parent = parent) {
                 addView(label(start, 16, true))
                 a.indices.forEach { i ->
                     addView(
-                        label("[$i] " + celsius(a[i] / 10.0) + " / " + celsius(b[i] / 10.0), 14)
+                        label("[$i] " + celsius(a[i]) + " / " + celsius(b[i]), 14)
                     )
                 }
                 addView(label(getString(R.string.array_note), 12))
             }
         }
+        if (catalog.hasBatteryZoneThresholds) note(getString(R.string.hysteresis_note), parent)
     }
 
     private fun settings() {
@@ -1043,7 +1035,10 @@ class MainActivity : AppCompatActivity() {
         )
         section(R.string.raw_fields)
         card {
-            val keys = listOf("clock", "android_plugged") + ReadCommands.fields
+            val keys = listOf(
+                "clock", "android_plugged", "android_status", "android_capacity",
+                "android_temp", "android_voltage_now", "android_current_now",
+            ) + ReadCommands.fields
             keys.filter { it != "voter_status" }.forEach { key ->
                 addView(liveLabel(12) { snapshot.fields[key]?.let { "$key\n$it" } })
             }
@@ -1069,8 +1064,8 @@ class MainActivity : AppCompatActivity() {
         )
     }
 
-    private fun note(text: String) {
-        body.addView(
+    private fun note(text: String, parent: LinearLayout = body) {
+        parent.addView(
             label(text, 13).apply {
                 setLineSpacing(dp(2).toFloat(), 1f)
                 setPadding(dp(4), 0, dp(4), dp(12))
@@ -1288,13 +1283,10 @@ class MainActivity : AppCompatActivity() {
             setPadding(0, dp(3), 0, dp(3))
         }
 
-    private fun number(key: String, divisor: Double, unit: String): String =
-        snapshot
-            .number(key)
-            ?.takeIf { key != "capacity" || it in 0.0..100.0 }
-            ?.let {
-                if (unit == "%") "%.0f %%".format(it) else "%.2f %s".format(it / divisor, unit)
-            } ?: getString(R.string.unavailable)
+    private fun number(value: Double?, divisor: Double, unit: String): String =
+        value?.let {
+            if (unit == "%") "%.0f %%".format(it) else "%.2f %s".format(it / divisor, unit)
+        } ?: getString(R.string.unavailable)
 
     private fun temperature(key: String) =
         snapshot.temperature(key)?.let(::celsius) ?: getString(R.string.unavailable)

@@ -9,8 +9,8 @@ android {
         applicationId 'dev.ryuya.galaxycharge'
         minSdk 35
         targetSdk 37
-        versionCode 21
-        versionName '0.1.20'
+        versionCode 22
+        versionName '0.1.21'
     }
     androidResources {
         // 自アプリの対応 10 ロケールのみを APK に収録する

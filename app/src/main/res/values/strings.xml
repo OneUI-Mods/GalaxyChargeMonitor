@@ -81,7 +81,7 @@
     <string name="empty">No matching items</string>
     <string name="root_hint">Grant root access to read LRP, control votes and charging settings. Without root, only Android battery readings are available.</string>
     <string name="array_note">Start / recovery values. Array indices do not identify an active branch; the mapping may be unresolved.</string>
-    <string name="hysteresis_note">BZI9 reference: the reviewed battery thermal-zone code shifts boundaries by 1.9°C according to the previous zone. This is not a measurement of the currently applied boundary.</string>
+    <string name="hysteresis_note">Battery temperature thresholds may shift depending on the previous temperature zone. The settings show the base values, not the thresholds currently in effect.</string>
     <string name="why_now">Why this charging speed?</string>
     <string name="reason_not_charging">Not currently charging</string>
     <string name="reason_full">Battery reports full</string>

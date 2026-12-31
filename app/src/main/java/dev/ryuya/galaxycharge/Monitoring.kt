@@ -7,27 +7,27 @@ internal data class BatteryRead(val snapshot: Snapshot, val failure: ReadFailure
     val hasNewReading get() = failure != ReadFailure.BASIC && failure != ReadFailure.BOTH
 }
 
-/** Rootの失敗と、給電元を補う通常APIの失敗を分ける。代替取得も同じワーカー内で保護する。 */
+/** Rootの失敗と、基本情報を補う通常APIの失敗を分ける。代替取得も同じワーカー内で保護する。 */
 internal fun readBattery(
     previous: Snapshot,
     rootRead: (() -> Snapshot)?,
     basicRead: () -> Snapshot,
-    addPowerSource: (Snapshot) -> Snapshot,
+    supplement: (Snapshot) -> Snapshot,
 ): BatteryRead {
-    if (rootRead != null) {
-        val root = runCatching(rootRead).getOrNull()
-        if (root != null) {
-            return try {
-                BatteryRead(addPowerSource(root))
-            } catch (_: Exception) {
-                BatteryRead(root, ReadFailure.POWER_SOURCE)
-            }
+    val root = rootRead?.let { runCatching(it).getOrNull() }
+    if (root != null && ReadCommands.fields.any { root.text(it) != null }) {
+        return try {
+            BatteryRead(supplement(root))
+        } catch (_: Exception) {
+            BatteryRead(root, ReadFailure.POWER_SOURCE)
         }
     }
+    // sysfs が空でも Root の許可があれば設定表は独立して取得できる。
+    val rootFailed = rootRead != null && root == null
     return try {
-        BatteryRead(basicRead(), if (rootRead == null) null else ReadFailure.ROOT)
+        BatteryRead(basicRead(), if (rootFailed) ReadFailure.ROOT else null)
     } catch (_: Exception) {
-        BatteryRead(previous, if (rootRead == null) ReadFailure.BASIC else ReadFailure.BOTH)
+        BatteryRead(previous, if (rootFailed) ReadFailure.BOTH else ReadFailure.BASIC)
     }
 }
 

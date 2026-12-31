@@ -81,7 +81,7 @@
     <string name="empty">일치하는 항목이 없습니다</string>
     <string name="root_hint">LRP, 제어 투표, 충전 설정을 읽으려면 루트 권한을 허용하세요. 루트 권한이 없으면 Android에서 제공하는 배터리 정보만 표시됩니다.</string>
     <string name="array_note">시작값과 복귀값 순으로 표시합니다. 배열 인덱스만으로는 현재 적용 중인 조건을 알 수 없으며, 일부 인덱스에 해당하는 조건은 아직 확인되지 않았습니다.</string>
-    <string name="hysteresis_note">BZI9 참고 사항: 확인한 코드에서는 배터리의 직전 온도 구간에 따라 구간 경계를 1.9°C만큼 조정합니다. 현재 적용 중인 경곗값을 직접 측정한 결과는 아닙니다.</string>
+    <string name="hysteresis_note">배터리 온도 구간의 경곗값은 직전 구간에 따라 달라질 수 있습니다. 설정표에는 기준값이 표시됩니다. 현재 적용 중인 경곗값은 확인할 수 없습니다.</string>
     <string name="why_now">현재 충전 속도에 영향을 주는 요인</string>
     <string name="reason_not_charging">현재 충전 중이 아닙니다</string>
     <string name="reason_full">배터리가 완전히 충전된 것으로 표시됩니다</string>

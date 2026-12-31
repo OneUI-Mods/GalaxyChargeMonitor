@@ -4,6 +4,87 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class TelemetryTest {
+    private fun property(key: String, vararg cells: Int): Property {
+        val bytes = java.nio.ByteBuffer.allocate(cells.size * 4)
+        cells.forEach { bytes.putInt(it) }
+        return Property(key, bytes.array())
+    }
+
+    @Test
+    fun hysteresisNoteRequiresAnActualBatteryTemperatureBoundary() {
+        val wired = "battery,wire_normal_warm_thresh"
+        val wireless = "battery,wireless_cold_cool3_thresh"
+        assertTrue(Catalog(listOf(property(wired, 420))).hasBatteryZoneThresholds)
+        assertTrue(Catalog(listOf(property(wireless, -50))).hasBatteryZoneThresholds)
+        assertFalse(Catalog().hasBatteryZoneThresholds)
+        for (item in listOf(
+            property(wired), property(wired, 321, 345), property(wired, 20000),
+            property("battery,temp_table_LRP_NORMAL", *IntArray(12)),
+            property("battery,wire_warm_current", 500), property("other,wire_normal_warm_thresh", 315),
+        )) assertFalse(item.key, Catalog(listOf(item)).hasBatteryZoneThresholds)
+    }
+
+    @Test
+    fun interpretsOnlyKnownLrpLayoutsAndKeepsRawUnsignedValues() {
+        val cells = intArrayOf(410, 400, 380, 370, 390, 375, 370, 355, 2000, 4000, 1200, 2400)
+        val table = property("battery,temp_table_LRP_NORMAL", *cells)
+        assertEquals(LrpThresholds(38.0, 37.0, 41.0, 40.0, null), LrpThresholds.from(table, false))
+        assertEquals(LrpThresholds(37.0, 35.5, 39.0, 37.5, null), LrpThresholds.from(table, true))
+        assertNull(LrpThresholds.from(property(table.key, 385, 365), false))
+        assertNull(LrpThresholds.from(property("battery,other_temp_table_LRP", *cells), false))
+        cells[0] = 65535
+        assertNull(LrpThresholds.from(property(table.key, *cells), false))
+        val low = property("battery,tx_low_threshold", -50)
+        assertEquals(listOf(-5.0), low.temperaturesCelsius())
+        assertEquals("-50", low.display())
+        assertEquals("-50, 300", property("battery,temp_table_data", -50, 300).display())
+        assertEquals("-50", property("battery,wire_cold_cool3_thresh", -50).display())
+        assertEquals(listOf(4294967246L), low.numbers())
+    }
+
+    @Test
+    fun prefersExplicitMicroampsWithoutRescalingSmallCurrentsOrOverwritingRawData() {
+        val root = Snapshot(1, mapOf(
+            "voltage_now" to "4200000", "batt_current_ua_now" to "-1000000", "current_now" to "-1000",
+            "capacity" to "75", "temp" to "252", "status" to "Discharging",
+        ), true)
+        val merged = root.withAndroidFields(mapOf(
+            "current_now" to "2000000", "status" to "Charging", "temp" to "300", "capacity" to "40",
+        ))
+        assertEquals(root.fields, merged.fields)
+        assertEquals(-4.2, merged.batteryWatts()!!, 0.0001)
+        val generic = root.copy(fields = root.fields - "batt_current_ua_now")
+        assertEquals(-0.0042, generic.batteryWatts()!!, 0.000001)
+        val zero = generic.withAndroidFields(mapOf("current_now" to "0"))
+        assertEquals(0.0, zero.batteryWatts()!!, 0.0)
+        assertEquals("-1000", zero.fields["current_now"])
+        assertEquals("0", zero.fields["android_current_now"])
+    }
+
+    @Test
+    fun supplementsMissingBatteryFieldsWithoutReplacingDriverControls() {
+        val root = Snapshot(1, mapOf(
+            "batt_voltage_now" to "4100000", "voltage_now" to "0", "capacity" to "-1",
+            "batt_temp" to "-25", "temp" to "UNAVAILABLE", "batt_current_ua_now" to "invalid",
+            "voter_status" to "FCC: VOTER_CHG_TEMP: en=1 v=1500\nFCC: voter=VOTER_CHG_TEMP type=Min v=1500",
+        ), true)
+        val merged = root.withAndroidFields(mapOf(
+            "current_now" to "1000000", "voltage_now" to "4200000", "capacity" to "80",
+            "temp" to "300", "status" to "Charging", "android_plugged" to "1",
+        ))
+        assertEquals(4.1, merged.batteryWatts()!!, 0.0001)
+        assertEquals(-2.5, merged.temperature("temp")!!, 0.0)
+        assertEquals(80.0, merged.capacityPercent!!, 0.0)
+        assertEquals("1", merged.text("android_plugged"))
+        assertEquals(ChargeReason.THERMAL, ChargeAssessment.from(merged, emptyList()).reason)
+        val partial = Snapshot(2, emptyMap(), true).withAndroidFields(mapOf(
+            "temp" to "318", "voltage_now" to "3850000", "current_now" to Int.MIN_VALUE.toString(),
+        ))
+        assertEquals(31.8, partial.temperature("temp")!!, 0.0)
+        assertEquals(3850000.0, partial.voltageMicrovolts!!, 0.0)
+        assertNull(partial.batteryWatts())
+    }
+
     @Test
     fun batteryLevelUsesTheReportedScaleAndRejectsUnknownValues() {
         assertEquals(25, batteryLevelPercent(2, 8))
@@ -206,6 +287,19 @@ class TelemetryTest {
         }
         assertTrue(ReadCommands.catalog.contains("-N 16385"))
         assertFalse(ReadCommands.catalog.contains("| od"))
+    }
+
+    @Test
+    fun refreshedSettingsCompareRawBytesAndLocalizedDetails() {
+        val description = SettingDescription("電池名", "電池", "文字列", "")
+        fun row(text: String, details: SettingDescription = description) =
+            SettingRow(Property("battery,vendor", text.toByteArray()), details)
+        val first = row("Battery\u0000")
+        assertTrue(first.hasSameContent(row("Battery\u0000")))
+        val padded = row("Battery\u0000\u0000")
+        assertEquals(first.display, padded.display)
+        assertFalse(first.hasSameContent(padded))
+        assertFalse(first.hasSameContent(row("Battery\u0000", description.copy(note = "製造元"))))
     }
 
     @Test

@@ -27,6 +27,10 @@ internal class SettingRow(property: Property, description: SettingDescription?) 
         key, englishTitle, japaneseTitle, display, description?.category, description?.note,
         description?.unit, if (presence) "Presence flag 存在フラグ 存在标志 존재 플래그" else null,
     ).joinToString(" ").lowercase()
+
+    // 英語名・表示値・存在フラグはキーと元バイト列から決まる。詳細画面の値も比較する。
+    fun hasSameContent(other: SettingRow): Boolean =
+        key == other.key && hex == other.hex && japaneseTitle == other.japaneseTitle && details == other.details
 }
 
 internal class Catalog(
@@ -37,6 +41,7 @@ internal class Catalog(
 ) {
     val rows = properties.map { SettingRow(it, descriptions[it.key]) }
     private val byKey = properties.associateBy { it.key }
+    val hasBatteryZoneThresholds = properties.any { it.isBatteryZoneThreshold }
 
     fun property(key: String): Property? = byKey[key]
 }

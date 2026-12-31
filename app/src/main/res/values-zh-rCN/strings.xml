@@ -81,7 +81,7 @@
     <string name="empty">没有匹配的项目</string>
     <string name="root_hint">请授予 Root 权限以读取 LRP、控制投票和充电设置。没有 Root 权限时，仅能查看 Android 提供的电池信息。</string>
     <string name="array_note">依次显示触发值和恢复值。数组索引不代表当前生效的分支，部分索引对应的条件尚未确定。</string>
-    <string name="hysteresis_note">BZI9 参考信息：经核对，代码会根据电池之前所处的温度区间将分界值调整 1.9°C。这里说明的是调整规则，当前生效的分界值未经实测。</string>
+    <string name="hysteresis_note">电池温区的分界值可能随上一个温区而变化。设置表中显示的是基准值，无法读取当前生效的分界值。</string>
     <string name="why_now">什么影响了当前的充电速度？</string>
     <string name="reason_not_charging">当前未充电</string>
     <string name="reason_full">电池状态显示已充满</string>

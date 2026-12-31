@@ -9,6 +9,19 @@ class MonitoringTest {
     private val failure: () -> Snapshot = { throw SecurityException() }
 
     @Test
+    fun emptySysfsUsesBasicReadingsWithoutRevokingCatalogAccess() {
+        val empty = Snapshot(1000, mapOf("clock" to "1", "capacity" to "UNAVAILABLE", "status" to ""), true)
+        val read = readBattery(previous, { empty }, { basic }) { error("基本情報を使う") }
+        assertSame(basic, read.snapshot)
+        assertFalse(read.rootFailed)
+        assertNull(read.failure)
+        val failed = readBattery(previous, { empty }, failure) { it }
+        assertSame(previous, failed.snapshot)
+        assertFalse(failed.hasNewReading)
+        assertEquals(ReadFailure.BASIC, failed.failure)
+    }
+
+    @Test
     fun distinguishesRootFallbackFromBasicAndTotalFailures() {
         val fallback = readBattery(previous, failure, { basic }) { it }
         assertEquals(ReadFailure.ROOT, fallback.failure)

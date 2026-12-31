@@ -78,20 +78,16 @@ internal data class ChargeAssessment(
         private val thermalKinds =
             setOf(ControlKind.LRP, ControlKind.CHARGER_TEMPERATURE, ControlKind.MIXED_TEMPERATURE)
 
-        private val controlGroups = setOf("FCC", "ICL", "CHGEN", "DCHG_OP", "FV", "DCFV")
+        private val controlGroups = setOf("FCC", "ICL", "CHGEN", "DCHG_OP", "FV", "DCFV", "VLIM")
 
         fun from(snapshot: Snapshot, properties: List<Property>): ChargeAssessment {
             // 充電終了後の古い投票から現在の制限を推測しない。
-            if (snapshot.text("status") == "Full") return ChargeAssessment(ChargeReason.FULL)
-            if (snapshot.text("status") != "Charging")
-                return ChargeAssessment(
-                    if (
-                        snapshot.text("status") == "Discharging" ||
-                            snapshot.text("status") == "Not charging"
-                    )
-                        ChargeReason.NOT_CHARGING
-                    else ChargeReason.UNKNOWN
-                )
+            when (snapshot.status) {
+                "Full" -> return ChargeAssessment(ChargeReason.FULL)
+                "Discharging", "Not charging" -> return ChargeAssessment(ChargeReason.NOT_CHARGING)
+                "Charging" -> Unit
+                else -> return ChargeAssessment(ChargeReason.UNKNOWN)
+            }
             if (!snapshot.root) return ChargeAssessment(ChargeReason.BASIC_ONLY)
 
             val results = snapshot.voteResults()

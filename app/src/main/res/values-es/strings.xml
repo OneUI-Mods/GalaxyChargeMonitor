@@ -82,7 +82,7 @@
     <string name="empty">No hay elementos coincidentes</string>
     <string name="root_hint">Concede acceso root para leer LRP, votos de control y ajustes de carga. Sin root, solo están disponibles las lecturas de batería de Android.</string>
     <string name="array_note">Valores de inicio / recuperación. Los índices de matriz no identifican una rama activa; la asignación puede no estar resuelta.</string>
-    <string name="hysteresis_note">Referencia BZI9: el código revisado de las zonas térmicas de la batería desplaza los límites en 1,9°C según la zona anterior. Esto no es una medición del límite aplicado actualmente.</string>
+    <string name="hysteresis_note">Los umbrales de temperatura de la batería pueden variar según la zona de temperatura anterior. La tabla muestra los valores de referencia. Los umbrales actuales no están disponibles.</string>
     <string name="why_now">¿Por qué esta velocidad de carga?</string>
     <string name="reason_not_charging">No está cargando actualmente</string>
     <string name="reason_full">La batería indica carga completa</string>

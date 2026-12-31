@@ -15,6 +15,13 @@ python3 tools/legal_catalog.py --check
 
 sysfsの電流と電圧、ドライバーの投票、デバイスツリーの設定は別々に保持します。負の制御結果や欠落を実測0と扱いません。生のu32と存在フラグを区別し、文字列を推測してビットマスクを壊さないようにします。
 
+### 機種による違い
+
+- `/sys/class/power_supply` では本体の `battery` を優先します。別名の電池は `type=Battery` で、状態と残量または投票が読める候補が一つだけの場合に使います。周辺機器用や未装着の電池は除外し、複数の電源から測定値を合成しません。sysfs が空でも Android の基本情報と Root による設定表の取得は独立して扱います。
+- 瞬時電流は `batt_current_ua_now`、Android の `BATTERY_PROPERTY_CURRENT_NOW`、標準の `current_now` の順で参照します。`current_now` には [mA を要求する実装](https://github.com/samsung-sm8650/android_kernel_samsung_sm8650/blob/809f7edaad95be2f60ce09f577fe5104d8940214/drivers/battery/common/sec_battery.c#L6471-L6476) と [µA を要求する実装](https://github.com/AhmetTheDev0725/android_kernel_samsung_s5e9945/blob/46da7d8bd06f162b3fb8deadfa999c39bdef769b/drivers/battery/common/sec_battery.c#L6844-L6849) があります。最後の経路では [Linux の標準単位](https://github.com/torvalds/linux/blob/master/Documentation/ABI/testing/sysfs-class-power) を使います。値の大きさによる倍率変更は行いません。Root 取得時に Android で補った値は `android_` を付けて生の値と区別します。
+- 設定表は電池の `of_node` を優先し、見つからない場合は `/sys/firmware/devicetree/base` と `/proc/device-tree` の決められた候補を調べます。`battery,` で始まるプロパティを持つ有効なノードを一つだけ使います。
+- 温度区分の注記は [有線・無線の電池温度境界](https://github.com/AhmetTheDev0725/android_kernel_samsung_s5e9945/blob/46da7d8bd06f162b3fb8deadfa999c39bdef769b/drivers/battery/common/sec_battery_thermal.c#L1128-L1176) を読み取れた場合だけ表示します。補正量や現在適用中の境界は推定しません。LRP は独立して扱い、12要素と15要素の形式だけを比較表示します。未対応の表は設定一覧で元の値を確認できます。
+
 設定表はファームウェアのfingerprintとアプリ版をキーに、このアプリのfilesDirへ保存します。初回取得後はキャッシュを使い、必要なときに利用者が再取得します。失敗した初回探索を毎回のサンプルで繰り返しません。同梱するのは項目の説明だけで、採取済みの実機値ではありません。
 
 設定表のフレーム `GCM_CATALOG/2` は各プロパティの末尾に `@ok:バイト数`、`@error`、`@overflow` のいずれかを付けます。読み取りに成功し、宣言長と実際のバイト数がともに0のときだけ存在フラグです。1項目でも読み取りに失敗した場合、長さが一致しない場合、16 KiBを超えた場合は表全体を破棄し、直前のキャッシュを残します。画面離脱や一時停止による中断は未取得に戻します。
@@ -27,7 +34,7 @@ sysfsの電流と電圧、ドライバーの投票、デバイスツリーの設
 
 ## 検証範囲
 
-JVMテストはフレーム切断・Root拒否・符号・バイト順・数値0と存在フラグ・LRP表の復帰温度・投票結果・固定読取コマンドを対象にします。エミュレーターの基本表示と、物理Galaxyの保護された値の取得は別に記録します。実機の充電器入力W数を測定したとは表記しません。生ログや署名鍵をGitへ追加しないでください。
+JVMテストはフレーム切断・Root拒否・符号・バイト順・数値0と存在フラグ・LRP表の復帰温度・投票結果・固定読取コマンドを対象にします。`ReadCommandsTest` はホストの `/bin/sh` と一時ディレクトリで電池や設定表の選択を検証します。エミュレーターの基本表示と、物理Galaxyの保護された値の取得は別に記録します。実機の充電器入力W数を測定したとは表記しません。生ログや署名鍵をGitへ追加しないでください。
 
 配布は[署名・リリース手順](releasing.md)に従います。READMEには利用者向けの導入・制限を書き、内部の検証経緯はこのディレクトリへ分けます。
 

@@ -33,7 +33,7 @@ internal class SettingsAdapter(
     private val dp: (Int) -> Int,
 ) : ListAdapter<SettingRow, SettingsAdapter.Holder>(object : DiffUtil.ItemCallback<SettingRow>() {
     override fun areItemsTheSame(oldItem: SettingRow, newItem: SettingRow) = oldItem.key == newItem.key
-    override fun areContentsTheSame(oldItem: SettingRow, newItem: SettingRow) = oldItem === newItem
+    override fun areContentsTheSame(oldItem: SettingRow, newItem: SettingRow) = oldItem.hasSameContent(newItem)
 }) {
     inner class Holder(card: MaterialCardView) : RecyclerView.ViewHolder(card) {
         private val title = label("", 16, true)

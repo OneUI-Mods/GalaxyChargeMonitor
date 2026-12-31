@@ -39,6 +39,18 @@ class ChargeAssessmentTest {
         )
 
     @Test
+    fun dualBatteryVoltageLimitRequiresAMatchingEnabledVote() {
+        val request = "VLIM:\tVOTER_SWELLING:\ten=1  v=4200 p=10"
+        val result = "VLIM: voter=VOTER_SWELLING\ttype=Min v=4200"
+        val assessment = ChargeAssessment.from(sample("$request\n$result"), emptyList())
+        assertEquals(ChargeReason.PROTECTION, assessment.reason)
+        assertTrue(assessment.controls.single().selected)
+        assertEquals(ChargeReason.UNKNOWN, ChargeAssessment.from(sample(result), emptyList()).reason)
+        val other = result.replace("4200", "4150")
+        assertEquals(ChargeReason.UNKNOWN, ChargeAssessment.from(sample("$request\n$other"), emptyList()).reason)
+    }
+
+    @Test
     fun explainsLateStepOnlyWhenTheLiveSettingsAndSelectedLimitMatch() {
         val a = ChargeAssessment.from(sample(), table)
         assertEquals(ChargeReason.LATE_STEP, a.reason)

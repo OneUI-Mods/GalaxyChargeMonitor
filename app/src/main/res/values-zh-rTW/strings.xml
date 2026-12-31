@@ -82,7 +82,7 @@
     <string name="empty">找不到相符的項目</string>
     <string name="root_hint">請授予 root 權限以讀取 LRP、控制投票與充電設定。沒有 root 權限時，僅能取得 Android 電池讀數。</string>
     <string name="array_note">起始 / 恢復數值。陣列索引無法識別作用中的分支，對應關係可能尚未解析。</string>
-    <string name="hysteresis_note">BZI9 參考：檢視過的電池溫區程式碼會依據前一個溫區將邊界位移 1.9°C。這並非對目前實際套用邊界的量測。</string>
+    <string name="hysteresis_note">電池溫區的分界值可能隨上一個溫區而變化。設定表中顯示的是基準值，無法讀取目前生效的分界值。</string>
     <string name="why_now">為何是目前充電速度？</string>
     <string name="reason_not_charging">目前未充電</string>
     <string name="reason_full">電池回報已充飽</string>

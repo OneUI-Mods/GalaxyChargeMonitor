@@ -82,7 +82,7 @@
     <string name="empty">Tidak ada item yang cocok</string>
     <string name="root_hint">Berikan akses root untuk membaca LRP, vote kontrol, dan pengaturan pengisian daya. Tanpa root, hanya pembacaan baterai Android yang tersedia.</string>
     <string name="array_note">Nilai mulai / pemulihan. Indeks array tidak mengidentifikasi cabang aktif; pemetaan mungkin belum terpecahkan.</string>
-    <string name="hysteresis_note">Referensi BZI9: kode zona termal baterai yang ditinjau menggeser batas sebesar 1,9°C sesuai zona sebelumnya. Ini bukan pengukuran batas yang diterapkan saat ini.</string>
+    <string name="hysteresis_note">Ambang suhu baterai dapat berubah sesuai zona suhu sebelumnya. Tabel menampilkan nilai dasar. Ambang yang sedang berlaku tidak tersedia.</string>
     <string name="why_now">Mengapa kecepatan pengisian seperti ini?</string>
     <string name="reason_not_charging">Saat ini tidak sedang mengisi daya</string>
     <string name="reason_full">Baterai melaporkan penuh</string>

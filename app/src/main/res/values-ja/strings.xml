@@ -81,7 +81,7 @@
     <string name="empty">一致する項目がありません</string>
     <string name="root_hint">LRP、制御の投票、充電設定を読むにはRootを許可してください。RootなしではAndroidの電池情報のみ表示します。</string>
     <string name="array_note">開始／復帰の順です。配列の条件番号は現在の有効分岐を示しません。条件の対応が未確定なものを含みます。</string>
-    <string name="hysteresis_note">BZI9の参考情報：確認済みの電池温度区分の処理では、直前の区分に応じて境界を1.9℃補正します。現在適用されている境界を測定した値ではありません。</string>
+    <string name="hysteresis_note">電池の温度区分の境界は、直前の区分に応じて変わることがあります。設定表には基準値が表示されます。現在適用中の境界は取得できません。</string>
     <string name="why_now">いまの充電速度の理由</string>
     <string name="reason_not_charging">現在は充電していません</string>
     <string name="reason_full">満充電と報告されています</string>

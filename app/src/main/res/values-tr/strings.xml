@@ -82,7 +82,7 @@
     <string name="empty">Eşleşen öğe yok</string>
     <string name="root_hint">LRP, kontrol oyları ve şarj ayarlarını okumak için root erişimi verin. Root olmadan yalnızca Android pil ölçümleri kullanılabilir.</string>
     <string name="array_note">Başlangıç / toparlanma değerleri. Dizi indeksleri etkin dalı belirlemez; eşleme çözülmemiş olabilir.</string>
-    <string name="hysteresis_note">BZI9 referansı: incelenen pil termal bölge kodu, önceki bölgeye göre sınırları 1,9°C kaydırır. Bu, şu anda uygulanan sınırın ölçümü değildir.</string>
+    <string name="hysteresis_note">Pil sıcaklık eşikleri önceki sıcaklık aralığına göre değişebilir. Tabloda temel değerler gösterilir. Şu anda geçerli olan eşikler okunamıyor.</string>
     <string name="why_now">Neden bu şarj hızı?</string>
     <string name="reason_not_charging">Şu anda şarj olmuyor</string>
     <string name="reason_full">Pil dolu bildiriyor</string>
